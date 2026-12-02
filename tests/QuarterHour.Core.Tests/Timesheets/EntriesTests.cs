@@ -54,7 +54,7 @@ public sealed class EntriesTests
     }
 
     [Test]
-    public void AnEntrysWorkWasDoneAtHomeAndAtTheClient()
+    public void ALegacyEntrysWorkWasDoneAtHomeAndAtTheClient()
     {
         Activity search = TestData.AgentBlock("s1", "portal", At(9), 60, title: "Wire up search");
         Activity filters = TestData.AgentBlock("s2", "portal", At(11), 60, title: "Fix filters");
@@ -81,17 +81,18 @@ public sealed class EntriesTests
 
         PeriodTimesheet sheet = Build(search, filters, docs);
 
-        ItShouldLeaveTheEntry();
+        ItShouldStayInTheEntry();
+        ItShouldNotSplitItOffAsALineOfItsOwn();
 
-        void ItShouldLeaveTheEntry() => sheet.Lines.Select(line => (line.EntryId, line.Location, line.Description)).ShouldBe(
-        [
-            ("e1", "Home", "portal: Wire up search; Fix filters"),
-            (null, "Other", "portal: Write the docs"),
-        ]);
+        void ItShouldStayInTheEntry() => sheet.Lines.Single().ShouldSatisfyAllConditions(
+            line => line.EntryId.ShouldBe("e1"),
+            line => line.PieceIds.ShouldBe([search.Id, filters.Id, docs.Id], ignoreOrder: true));
+
+        void ItShouldNotSplitItOffAsALineOfItsOwn() => sheet.Lines.Count(line => line.EntryId is null).ShouldBe(0);
     }
 
     [Test]
-    public void AnActivityInAnEntryChangedCategory()
+    public void AnEntryHoldsWorkOfSeveralCategories()
     {
         Activity search = TestData.AgentBlock("s1", "portal", At(9), 60, title: "Wire up search");
         Activity filters = TestData.AgentBlock("s2", "portal", At(11), 60, title: "Fix filters");
@@ -99,15 +100,17 @@ public sealed class EntriesTests
         Group("e1", search.Id, filters.Id, themes.Id);
 
         PeriodTimesheet sheet = Build(search, filters, themes);
+        TimesheetLine entry = sheet.Lines.Single();
 
-        ItShouldKeepTheCategoryWithTheMostTime();
-        ItShouldSendTheOddOneBackToItsUsualLine();
+        ItShouldKeepEveryMemberInTheEntry();
+        ItShouldLogItAsOneLineWithAllTheTime();
+        ItShouldFallBackToTheCategoryWithTheMostTimeForALegacyEntry();
 
-        void ItShouldKeepTheCategoryWithTheMostTime() =>
-            sheet.Lines.Single(line => line.EntryId == "e1").CategoryId.ShouldBe(DefaultWorkspace.ClientDevelopment);
+        void ItShouldKeepEveryMemberInTheEntry() => sheet.Activities.Select(item => item.EntryId).ShouldAllBe(id => id == "e1");
 
-        void ItShouldSendTheOddOneBackToItsUsualLine() =>
-            sheet.Lines.Single(line => line.EntryId is null).Description.ShouldBe("intranet: Add themes");
+        void ItShouldLogItAsOneLineWithAllTheTime() => entry.Minutes.ShouldBe(150);
+
+        void ItShouldFallBackToTheCategoryWithTheMostTimeForALegacyEntry() => entry.CategoryId.ShouldBe(DefaultWorkspace.ClientDevelopment);
     }
 
     [Test]
@@ -119,9 +122,9 @@ public sealed class EntriesTests
 
         PeriodTimesheet sheet = Build(search, notes);
 
-        ItShouldLeaveTheUnmappedWorkOut();
+        ItShouldKeepTheUnmappedWorkInTheEntry();
 
-        void ItShouldLeaveTheUnmappedWorkOut() => sheet.Activities.Single(item => item.PieceId == notes.Id).EntryId.ShouldBeNull();
+        void ItShouldKeepTheUnmappedWorkInTheEntry() => sheet.Activities.Single(item => item.PieceId == notes.Id).EntryId.ShouldBe("e1");
     }
 
     [Test]
@@ -217,9 +220,9 @@ public sealed class EntriesTests
         ActivityResult meeting = sheet.Activities[0];
         ActivityResult block = sheet.Activities[1];
 
-        ItShouldRefuse();
+        ItShouldAllowIt();
 
-        void ItShouldRefuse() => Entries.WhyNotTogether(block, meeting, _config.Locations.EntryOrder).ShouldBe("Meetings stay on lines of their own");
+        void ItShouldAllowIt() => Entries.WhyNotTogether(block, meeting).ShouldBeNull();
     }
 
     [Test]
@@ -229,11 +232,50 @@ public sealed class EntriesTests
             TestData.AgentBlock("s1", "portal", At(9), 60, title: "Wire up search"),
             TestData.AgentBlock("s2", "intranet", At(11), 60, title: "Add themes"));
 
-        string? reason = Entries.WhyNotTogether(sheet.Activities[0], sheet.Activities[1], _config.Locations.EntryOrder);
+        ItShouldAllowIt();
+
+        void ItShouldAllowIt() => Entries.WhyNotTogether(sheet.Activities[0], sheet.Activities[1]).ShouldBeNull();
+    }
+
+    [Test]
+    public void WorkOfAnotherDayIsDroppedOnAgentWork()
+    {
+        PeriodTimesheet sheet = Build(
+            TestData.AgentBlock("s1", "portal", At(9), 60, title: "Wire up search"),
+            TestData.AgentBlock("s2", "portal", At(9).AddDays(1), 60, title: "Fix filters"));
+
+        string? reason = Entries.WhyNotTogether(sheet.Activities[0], sheet.Activities[1]);
 
         ItShouldRefuse();
 
-        void ItShouldRefuse() => reason.ShouldBe("Only work of the same category can be grouped");
+        void ItShouldRefuse() => reason.ShouldBe("Entries stay within one day");
+    }
+
+    [Test]
+    public void AnActivityIsDroppedOnItself()
+    {
+        PeriodTimesheet sheet = Build(TestData.AgentBlock("s1", "portal", At(9), 60, title: "Wire up search"));
+
+        string? reason = Entries.WhyNotTogether(sheet.Activities[0], sheet.Activities[0]);
+
+        ItShouldRefuse();
+
+        void ItShouldRefuse() => reason.ShouldBe("It's the same activity");
+    }
+
+    [Test]
+    public void WorkThatIsLeftOutIsDroppedOnAgentWork()
+    {
+        Activity search = TestData.AgentBlock("s1", "portal", At(9), 60, title: "Wire up search");
+        Activity filters = TestData.AgentBlock("s2", "portal", At(11), 60, title: "Fix filters");
+        _journal.Overrides[filters.Id] = new ActivityOverride { Excluded = true };
+        PeriodTimesheet sheet = Build(search, filters);
+
+        string? reason = Entries.WhyNotTogether(Item(sheet, search.Id), Item(sheet, filters.Id));
+
+        ItShouldRefuse();
+
+        void ItShouldRefuse() => reason.ShouldBe("It's left out");
     }
 
     [Test]
@@ -243,7 +285,7 @@ public sealed class EntriesTests
             TestData.AgentBlock("s1", "portal", At(9), 60, title: "Wire up search"),
             TestData.AgentBlock("s2", "proposals", At(11), 60, title: "Tune the prompts"));
 
-        string? reason = Entries.WhyNotTogether(sheet.Activities[0], sheet.Activities[1], _config.Locations.EntryOrder);
+        string? reason = Entries.WhyNotTogether(sheet.Activities[0], sheet.Activities[1]);
 
         ItShouldAllowThem();
 

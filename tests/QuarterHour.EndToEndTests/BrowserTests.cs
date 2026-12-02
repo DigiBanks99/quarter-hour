@@ -209,6 +209,133 @@ public sealed class BrowserTests(QuarterHourApp app)
     }
 
     [Test]
+    public async Task ADevelopmentBlockIsGroupedWithAnAnalysisBlockAndTheWarningIsDismissed()
+    {
+        IPage page = await OpenDayAsync("2026-11-15");
+        foreach ((string category, string title) in new[] { ("Development", "Build the dashboard"), ("Analysis", "Review the pull request"), ("Analysis", "Write it up") })
+        {
+            await page.AddManualEntryAsync(category, title);
+        }
+
+        int warningsBefore = await page.Locator("[data-entry-warning]").CountAsync();
+        await page.GroupWithAsync("Build the dashboard", "Review the pull request");
+        ILocator entryRow = page.Locator(".qh-entry-row");
+        await Assertions.Expect(entryRow).ToHaveCountAsync(1);
+        await Assertions.Expect(entryRow).ToContainTextAsync("Entry of 2 activities");
+        ILocator rowWarning = entryRow.Locator("[data-entry-warning]");
+        await Assertions.Expect(rowWarning).ToHaveCountAsync(1);
+        string rowReason = await rowWarning.Locator(".qh-entry-warning-icon").GetAttributeAsync("aria-label") ?? "";
+        string rowCategory = await entryRow.Locator(".qh-col-category").InnerTextAsync();
+
+        await ShowLinesAsync(page);
+        ILocator lineWarning = page.Locator(".qh-line-entry-description [data-entry-warning]");
+        await Assertions.Expect(lineWarning).ToHaveCountAsync(1);
+        string lineReason = await lineWarning.Locator(".qh-entry-warning-icon").GetAttributeAsync("aria-label") ?? "";
+        string lineCategory = await page.Locator(".qh-lines tbody tr").Filter(new LocatorFilterOptions { Has = page.Locator(".qh-line-entry-description") }).Locator(".qh-line-category").InnerTextAsync();
+
+        await lineWarning.GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Dismiss the warning" }).ClickAsync();
+        await Assertions.Expect(page.Locator("[data-entry-warning]")).ToHaveCountAsync(0);
+        await ShowActivitiesAsync(page);
+        int warningsAfterDismissing = await page.Locator("[data-entry-warning]").CountAsync();
+
+        await page.GroupWithAsync("Write it up", "Entry:");
+        await Assertions.Expect(entryRow).ToContainTextAsync("Entry of 3 activities");
+        int warningsAfterAnotherBlockOfTheSameKind = await page.Locator("[data-entry-warning]").CountAsync();
+
+        await page.Context.CloseAsync();
+
+        ItShouldHaveShownNoWarningBeforeAnythingWasGrouped();
+        ItShouldExplainTheMixOnTheRow();
+        ItShouldExplainTheMixOnTheLine();
+        ItShouldLogTheEntryUnderTheTargetsCategory();
+        ItShouldHideTheWarningOnceDismissed();
+        ItShouldKeepItHiddenForTheSameKindsOfMix();
+
+        void ItShouldHaveShownNoWarningBeforeAnythingWasGrouped() => warningsBefore.ShouldBe(0);
+
+        void ItShouldExplainTheMixOnTheRow() => rowReason.ShouldContain("Mixes categories");
+
+        void ItShouldExplainTheMixOnTheLine() => lineReason.ShouldBe(rowReason);
+
+        void ItShouldLogTheEntryUnderTheTargetsCategory() => (rowCategory, lineCategory).ShouldSatisfyAllConditions(
+            () => rowCategory.ShouldContain("Analysis"),
+            () => lineCategory.ShouldContain("Analysis"));
+
+        void ItShouldHideTheWarningOnceDismissed() => warningsAfterDismissing.ShouldBe(0);
+
+        void ItShouldKeepItHiddenForTheSameKindsOfMix() => warningsAfterAnotherBlockOfTheSameKind.ShouldBe(0);
+    }
+
+    [Test]
+    public async Task TwoActivitiesOfOneCategoryAreGroupedWithoutAWarning()
+    {
+        IPage page = await OpenDayAsync("2026-11-22");
+        foreach (string title in new[] { "Wire up search", "Fix filters" })
+        {
+            await page.AddManualEntryAsync("Development", title);
+        }
+
+        await page.GroupWithAsync("Fix filters", "Wire up search");
+        ILocator entryRow = page.Locator(".qh-entry-row");
+        await Assertions.Expect(entryRow).ToHaveCountAsync(1);
+        int rowWarnings = await page.Locator("[data-entry-warning]").CountAsync();
+        await ShowLinesAsync(page);
+        await Assertions.Expect(page.Locator(".qh-line-entry-description")).ToHaveCountAsync(1);
+        int lineWarnings = await page.Locator("[data-entry-warning]").CountAsync();
+        int dismissButtons = await page.GetByRole(AriaRole.Button, new PageGetByRoleOptions { Name = "Dismiss the warning" }).CountAsync();
+
+        await page.Context.CloseAsync();
+
+        ItShouldShowNoMarkerOnTheRow();
+        ItShouldShowNoMarkerOnTheLine();
+        ItShouldOfferNothingToDismiss();
+
+        void ItShouldShowNoMarkerOnTheRow() => rowWarnings.ShouldBe(0);
+
+        void ItShouldShowNoMarkerOnTheLine() => lineWarnings.ShouldBe(0);
+
+        void ItShouldOfferNothingToDismiss() => dismissButtons.ShouldBe(0);
+    }
+
+    [Test]
+    public async Task AnUngroupedActivityShowsNoWarning()
+    {
+        IPage page = await OpenDayAsync("2026-11-29");
+        await page.AddManualEntryAsync("Development", "Wire up search");
+        await page.AddManualEntryAsync("Analysis", "Review the pull request");
+        int rowWarnings = await page.Locator("[data-entry-warning]").CountAsync();
+        int entryRows = await page.Locator(".qh-entry-row").CountAsync();
+        await ShowLinesAsync(page);
+        int lineWarnings = await page.Locator("[data-entry-warning]").CountAsync();
+
+        await page.Context.CloseAsync();
+
+        ItShouldMakeNoEntry();
+        ItShouldShowNoMarkerAnywhere();
+
+        void ItShouldMakeNoEntry() => entryRows.ShouldBe(0);
+
+        void ItShouldShowNoMarkerAnywhere() => (rowWarnings + lineWarnings).ShouldBe(0);
+    }
+
+    private async Task<IPage> OpenDayAsync(string day)
+    {
+        IPage page = await app.OpenPageAsync();
+        await page.GotoAsync("/settings");
+        await page.WaitForInteractiveAsync();
+        await page.ShowPeriodAsync(2026, 11);
+        await page.GotoAsync($"/day/{day}");
+        await page.WaitForInteractiveAsync();
+        return page;
+    }
+
+    private static Task ShowLinesAsync(IPage page) =>
+        page.GetByRole(AriaRole.Tab, new PageGetByRoleOptions { NameRegex = new System.Text.RegularExpressions.Regex("Timesheet lines") }).ClickAsync();
+
+    private static Task ShowActivitiesAsync(IPage page) =>
+        page.GetByRole(AriaRole.Tab, new PageGetByRoleOptions { NameRegex = new System.Text.RegularExpressions.Regex("Activities") }).ClickAsync();
+
+    [Test]
     public async Task ACommitIsMovedToAnEntryAndPutBack()
     {
         IPage page = await app.OpenPageAsync();

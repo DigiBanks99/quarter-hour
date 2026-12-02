@@ -42,6 +42,7 @@ public sealed class Journal
         foreach (EntryOverride entry in Entries.Values)
         {
             entry.Unticked ??= [];
+            entry.Dismissed ??= [];
         }
 
         return this;
@@ -81,9 +82,27 @@ public sealed class CandidateOverride
     public bool IsEmpty => BlockId is null && EntryId is null && ManualEntryId is null && !NotRelevant;
 }
 
-/// <summary>How an entry is described: the titles left out of its description, or a description of its own.</summary>
+/// <summary>
+/// What the user decided about an entry: its category and location (the drop target's when the entry was made), how it
+/// is described (the titles left out, or a description of its own) and which warnings they dismissed.
+/// </summary>
 public sealed class EntryOverride
 {
+    /// <summary>
+    /// The category the entry is logged under, for its whole life. Null for an entry made before entries kept
+    /// one: it takes the category with the most time.
+    /// </summary>
+    public string? CategoryId { get; set; }
+
+    /// <summary>The location the entry is logged at, for its whole life. Null for an entry made before entries kept one.</summary>
+    public string? Location { get; set; }
+
+    /// <summary>
+    /// The kinds of mix (<see cref="Timesheets.EntryWarningKind"/> names) present when the user dismissed the entry's
+    /// warning. The warning returns only when a kind not listed appears.
+    /// </summary>
+    public List<string> Dismissed { get; set; } = [];
+
     /// <summary>
     /// The messages that stay out of the description (each <see cref="Timesheets.EntryTitle.Key"/>, such as
     /// "portal: Fix filters"). The time of the work behind them still counts.
@@ -93,7 +112,7 @@ public sealed class EntryOverride
     /// <summary>Replaces the description made from the ticked titles.</summary>
     public string? Description { get; set; }
 
-    public bool IsEmpty => Unticked.Count == 0 && string.IsNullOrWhiteSpace(Description);
+    public bool IsEmpty => Unticked.Count == 0 && string.IsNullOrWhiteSpace(Description) && CategoryId is null && string.IsNullOrWhiteSpace(Location) && Dismissed.Count == 0;
 }
 
 public sealed class ActivityOverride

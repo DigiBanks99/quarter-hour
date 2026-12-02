@@ -61,7 +61,7 @@ public sealed class TimesheetBuilder
             piece.Description = DescriptionFor(piece);
         }
 
-        List<TimesheetLine> lines = BuildLines(pieces, config.Rounding, config.Export.DefaultSentiment, journal, config.Locations.EntryOrder, attached, friendlyNames);
+        List<TimesheetLine> lines = BuildLines(pieces, config.Rounding, config.Export.DefaultSentiment, journal, config.Locations.EntryOrder, attached, friendlyNames, categories);
         lines = TopUp(lines, pieces, config, categories, workCalendar, dayLocations, today);
         lines = ApplyLineOverrides(lines, journal);
         List<ActivityResult> results = pieces
@@ -352,13 +352,13 @@ public sealed class TimesheetBuilder
     /// are written as one line per entry, rounded on its own.
     /// </summary>
     private static List<TimesheetLine> BuildLines(List<Piece> pieces, RoundingSettings rounding, string sentiment, Journal journal, IReadOnlyList<string> entryOrder,
-        IReadOnlyList<Placement> attached, IReadOnlyDictionary<string, string> friendlyNames)
+        IReadOnlyList<Placement> attached, IReadOnlyDictionary<string, string> friendlyNames, Dictionary<string, Category> categories)
     {
         List<Piece> counting = pieces.Where(piece => piece.IsCounting).OrderBy(piece => piece.Start).ToList();
         List<(List<Piece> Pieces, List<LineDraft> Drafts)> rounded = [];
-        foreach (List<Piece> entry in GroupEntries(counting, entryOrder))
+        foreach (Entry entry in GroupEntries(counting, journal, categories, entryOrder))
         {
-            rounded.Add((entry, [EntryDraft(entry, journal, entryOrder, attached, friendlyNames)]));
+            rounded.Add((entry.Pieces, [EntryDraft(entry, journal, attached, friendlyNames, categories)]));
         }
 
         counting = counting.Where(piece => piece.EntryId is null).ToList();
@@ -409,9 +409,10 @@ public sealed class TimesheetBuilder
                     Id = draft.Id,
                     EntryId = draft.EntryId,
                     Date = first.Date,
-                    CategoryId = first.CategoryId,
+                    CategoryId = draft.EntryId is null ? first.CategoryId : draft.CategoryId,
                     Location = draft.Location ?? first.Location.Name,
                     Description = draft.Description,
+                    Warnings = draft.Warnings,
                     Source = draft.Pieces.Select(piece => piece.Activity.Source).Distinct().Count() == 1 ? draft.Pieces[0].Activity.Source : null,
                     Raw = draft.Raw,
                     Minutes = minutes[index],
@@ -598,44 +599,80 @@ public sealed class TimesheetBuilder
     }
 
     /// <summary>
-    /// The entries of each day: the activities sharing an <see cref="ActivityOverride.Entry"/> that may be grouped. An
-    /// entry keeps the category with the most time; an activity of another category, or one that can't be grouped any
-    /// more (left out, unmapped, moved to a location that can't be grouped), goes back to its usual line.
+    /// The entries of each day: every counting activity sharing an <see cref="ActivityOverride.Entry"/>. Nothing is sent
+    /// back to its usual line. An entry's category and location are the ones kept with it; an entry made before it kept
+    /// them takes the category with the most time and the location its entry order picks.
     /// </summary>
-    private static List<List<Piece>> GroupEntries(List<Piece> counting, IReadOnlyList<string> entryOrder)
+    private static List<Entry> GroupEntries(List<Piece> counting, Journal journal, Dictionary<string, Category> categories, IReadOnlyList<string> entryOrder)
     {
-        List<List<Piece>> entries = [];
+        List<Entry> entries = [];
         IEnumerable<IGrouping<(DateOnly Date, string Entry), Piece>> grouped = counting
-            .Where(piece => piece.Override?.Entry is { Length: > 0 }
-                && Entries.WhyNot(piece.Activity.Source, piece.IsCounting, piece.CategoryId, piece.Location.Name, entryOrder) is null)
+            .Where(piece => piece.Override?.Entry is { Length: > 0 })
             .GroupBy(piece => (piece.Date, piece.Override!.Entry!));
         foreach (IGrouping<(DateOnly Date, string Entry), Piece> group in grouped)
         {
-            string categoryId = group
-                .GroupBy(piece => piece.CategoryId!)
-                .OrderByDescending(category => category.Aggregate(TimeSpan.Zero, (total, piece) => total + piece.Counted))
-                .ThenBy(category => category.Min(piece => piece.Start))
-                .First().Key;
-            List<Piece> members = group.Where(piece => piece.CategoryId == categoryId).ToList();
+            List<Piece> members = [.. group];
+            EntryOverride? kept = journal.Entries.GetValueOrDefault(group.Key.Entry);
+            string? categoryId = kept?.CategoryId is { } own && categories.ContainsKey(own)
+                ? own
+                : members
+                    .Where(piece => piece.CategoryId is not null)
+                    .GroupBy(piece => piece.CategoryId!)
+                    .OrderByDescending(category => category.Aggregate(TimeSpan.Zero, (total, piece) => total + piece.Counted))
+                    .ThenBy(category => category.Min(piece => piece.Start))
+                    .FirstOrDefault()?.Key;
+            string location = !string.IsNullOrWhiteSpace(kept?.Location) ? kept.Location : Entries.LocationOf(members.Select(piece => piece.Location.Name), entryOrder);
             foreach (Piece piece in members)
             {
                 piece.EntryId = group.Key.Entry;
             }
 
-            entries.Add(members);
+            entries.Add(new Entry(group.Key.Entry, members, categoryId, location));
         }
 
         return entries;
     }
 
     /// <summary>
+    /// What is wrong with an entry that looks like a mistake: its members' own mappings resolve to different clients
+    /// (category groups) or categories, a member's own category isn't the entry's, or a calendar event is in it. Kinds
+    /// the user dismissed are marked so; they return only when a kind not dismissed appears.
+    /// </summary>
+    private static List<EntryWarning> WarningsOf(Entry entry, EntryOverride? kept, Dictionary<string, Category> categories)
+    {
+        HashSet<string> dismissed = new(kept?.Dismissed ?? [], StringComparer.Ordinal);
+        List<EntryWarning> warnings = [];
+        string?[] clients = entry.Pieces.Select(piece => piece.CategoryId is { } id && categories.TryGetValue(id, out Category? category) ? category.Group : null).Distinct().ToArray();
+        string?[] mappings = entry.Pieces.Select(piece => piece.MappingRule?.CategoryId).OfType<string>().Distinct().ToArray();
+        if (clients.OfType<string>().Count() > 1 || mappings.Length > 1)
+        {
+            Add(EntryWarningKind.MixedClientsOrMappings, "Mixes clients or mappings: its activities map to different clients or categories");
+        }
+
+        if (entry.Pieces.Any(piece => piece.CategoryId != entry.CategoryId))
+        {
+            Add(EntryWarningKind.MixedCategories, "Mixes categories: some activities have a category other than the entry's");
+        }
+
+        if (entry.Pieces.Any(piece => piece.Activity.Source == ActivitySource.Calendar))
+        {
+            Add(EntryWarningKind.CalendarEvent, "Includes a calendar event, which leaves its meeting line");
+        }
+
+        return warnings;
+
+        void Add(EntryWarningKind kind, string reason) => warnings.Add(new EntryWarning(kind, reason, dismissed.Contains(kind.ToString())));
+    }
+
+    /// <summary>
     /// An entry's one line. Its description is the user's own, or the ticked activities said the way a line says them
     /// (all of them when none is ticked); it is never split, only shortened to fit.
     /// </summary>
-    private static LineDraft EntryDraft(List<Piece> entry, Journal journal, IReadOnlyList<string> entryOrder, IReadOnlyList<Placement> attached,
-        IReadOnlyDictionary<string, string> friendlyNames)
+    private static LineDraft EntryDraft(Entry group, Journal journal, IReadOnlyList<Placement> attached, IReadOnlyDictionary<string, string> friendlyNames,
+        Dictionary<string, Category> categories)
     {
-        string entryId = entry[0].EntryId!;
+        List<Piece> entry = group.Pieces;
+        string entryId = group.Id;
         EntryOverride? change = journal.Entries.GetValueOrDefault(entryId);
         string description;
         if (!string.IsNullOrWhiteSpace(change?.Description))
@@ -650,7 +687,9 @@ public sealed class TimesheetBuilder
         return new LineDraft($"line:{DayKey(entry[0].Date)}:entry:{entryId}", description, entry.Aggregate(TimeSpan.Zero, (total, piece) => total + piece.Counted), entry)
         {
             EntryId = entryId,
-            Location = Entries.LocationOf(entry.Select(piece => piece.Location.Name), entryOrder),
+            CategoryId = group.CategoryId,
+            Location = group.Location,
+            Warnings = WarningsOf(group, change, categories),
         };
     }
 
@@ -710,9 +749,16 @@ public sealed class TimesheetBuilder
     {
         public string? EntryId { get; init; }
 
+        /// <summary>The category an entry's line is logged under.</summary>
+        public string? CategoryId { get; init; }
+
+        public IReadOnlyList<EntryWarning> Warnings { get; init; } = [];
+
         /// <summary>Where the line is logged, when not where its first activity was (an entry's chosen location).</summary>
         public string? Location { get; init; }
     }
+
+    private sealed record Entry(string Id, List<Piece> Pieces, string? CategoryId, string Location);
 
     /// <summary>One thing a description says, such as a commit subject under its project, and the time behind it.</summary>
     private sealed class DescriptionPart(string? project, string text)

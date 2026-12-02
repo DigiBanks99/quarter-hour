@@ -34,6 +34,22 @@ public enum ActivityStatus
 /// <param name="PieceIds">The activities that say it.</param>
 public sealed record EntryTitle(string Key, string? Project, string Text, TimeSpan Time, IReadOnlyList<string> PieceIds);
 
+/// <summary>A kind of mix that makes an entry look like a mistake.</summary>
+public enum EntryWarningKind
+{
+    /// <summary>Members whose own mapping resolves to different clients (category groups) or different categories.</summary>
+    MixedClientsOrMappings,
+
+    /// <summary>A member's own category differs from the entry's.</summary>
+    MixedCategories,
+
+    /// <summary>A calendar event is in the entry.</summary>
+    CalendarEvent,
+}
+
+/// <summary>Why an entry looks like a mistake, and whether the user dismissed that kind of mix.</summary>
+public sealed record EntryWarning(EntryWarningKind Kind, string Reason, bool Dismissed);
+
 /// <summary>What the builder needs of an activity to say what it was.</summary>
 internal interface IDescribable
 {
@@ -100,6 +116,12 @@ public sealed record TimesheetLine
     public string? CategoryId { get; init; }
     public required string Location { get; init; }
     public required string Description { get; init; }
+
+    /// <summary>The mixes in the entry this line logs, dismissed or not. Empty for any other line.</summary>
+    public IReadOnlyList<EntryWarning> Warnings { get; init; } = [];
+
+    /// <summary>The warnings the user hasn't dismissed: what the amber marker shows.</summary>
+    public IEnumerable<EntryWarning> ActiveWarnings => Warnings.Where(warning => !warning.Dismissed);
 
     /// <summary>Where the time came from; null when a daily total mixes sources.</summary>
     public ActivitySource? Source { get; init; }
