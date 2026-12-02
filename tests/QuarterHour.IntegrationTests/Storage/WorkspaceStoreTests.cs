@@ -96,6 +96,45 @@ public sealed class WorkspaceStoreTests : IDisposable
     }
 
     [Test]
+    public void AnEntrysCategoryLocationAndDismissedWarningsAreSavedAndReloaded()
+    {
+        Journal journal = _store.LoadJournal();
+        journal.Entries["e1"] = new EntryOverride { CategoryId = "client-development", Location = "Client", Dismissed = ["MixedCategories", "CalendarEvent"] };
+        _store.SaveJournal(journal);
+
+        Journal reloaded = _store.LoadJournal();
+
+        ItShouldKeepEverythingAboutTheEntry();
+        ItShouldNotCallItEmpty();
+
+        void ItShouldKeepEverythingAboutTheEntry() => reloaded.Entries["e1"].ShouldSatisfyAllConditions(
+            entry => entry.CategoryId.ShouldBe("client-development"),
+            entry => entry.Location.ShouldBe("Client"),
+            entry => entry.Dismissed.ShouldBe(["MixedCategories", "CalendarEvent"]));
+
+        void ItShouldNotCallItEmpty() => reloaded.Entries["e1"].IsEmpty.ShouldBeFalse();
+    }
+
+    [Test]
+    public void AJournalWrittenBeforeEntriesKeptACategoryIsLoaded()
+    {
+        File.WriteAllText(Path.Combine(_data.Path, "journal.json"), """{"entries":{"e1":{"unticked":["portal: Fix filters"]},"e2":{"dismissed":null}}}""");
+
+        Journal journal = _store.LoadJournal();
+
+        ItShouldLoadTheTicksWithoutACategoryOrLocation();
+        ItShouldLoadAnEntryWithoutDismissals();
+
+        void ItShouldLoadTheTicksWithoutACategoryOrLocation() => journal.Entries["e1"].ShouldSatisfyAllConditions(
+            entry => entry.Unticked.ShouldBe(["portal: Fix filters"]),
+            entry => entry.CategoryId.ShouldBeNull(),
+            entry => entry.Location.ShouldBeNull(),
+            entry => entry.Dismissed.ShouldBeEmpty());
+
+        void ItShouldLoadAnEntryWithoutDismissals() => journal.Entries["e2"].Dismissed.ShouldBeEmpty();
+    }
+
+    [Test]
     public void TheJournalIsSaved()
     {
         Journal journal = _store.LoadJournal();

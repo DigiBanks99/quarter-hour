@@ -129,7 +129,7 @@ else
                                                     </td>
                                                     <td class="qh-nowrap">@EntryTime(row.Members)</td>
                                                     <td>
-                                                        <div class="qh-act-title" title="@entryLine?.Description"><MudIcon Icon="@Icons.Material.Outlined.Workspaces" Size="Size.Small" /> @FirstLine(entryLine?.Description)</div>
+                                                        <div class="qh-act-title" title="@entryLine?.Description"><MudIcon Icon="@Icons.Material.Outlined.Workspaces" Size="Size.Small" /> @FirstLine(entryLine?.Description)<EntryWarningMarker Line="entryLine" OnDismiss="DismissWarning" /></div>
                                                         <div class="qh-act-meta">Entry of @Ui.Plural(row.Members.Count, "activity", "activities") · @string.Join(", ", row.Members.Select(member => member.Activity.GroupLabel).Distinct())</div>
                                                         @if (Sheet.CandidatesOfEntry(entryId).ToList() is { Count: > 0 } attachedToEntry)
                                                         {
@@ -137,7 +137,7 @@ else
                                                         }
                                                     </td>
                                                     <td></td>
-                                                    <td class="qh-col-category"><CategoryLabel Category="CategoryOf(row.Members[0].CategoryId)" ShowGroup="false" /></td>
+                                                    <td class="qh-col-category"><CategoryLabel Category="CategoryOf(entryLine?.CategoryId)" ShowGroup="false" /></td>
                                                     <td class="qh-nowrap">
                                                         @if (entryLine is not null)
                                                         {
@@ -290,6 +290,7 @@ else
                                                         <div class="qh-line-entry-description">
                                                             <MudIcon Icon="@Icons.Material.Outlined.Workspaces" Size="Size.Small" Class="mt-1" />
                                                             <span>@line.Description</span>
+                                                            <EntryWarningMarker Line="line" OnDismiss="DismissWarning" />
                                                             <MudTooltip Text="Edit the entry's description">
                                                                 <MudIconButton Icon="@Icons.Material.Outlined.Edit" Size="Size.Small" OnClick="() => EditEntry(lineEntry)" aria-label="Edit the entry's description" />
                                                             </MudTooltip>
@@ -517,7 +518,7 @@ else
     // ── Grouping activities into entries ──────────────────────────────────────────────────────────────────────
 
     private const string OutTarget = "out";
-    private const string GroupHint = "Drag work by its handle onto other work of the same category to log them as one entry.";
+    private const string GroupHint = "Drag work by its handle onto any other work of the day to log them as one entry. The entry takes the category and location of the work you drop it on.";
 
     private ElementReference _groupRoot;
     private string? _groupRootId;
@@ -525,8 +526,6 @@ else
     private IJSObjectReference? _grouping;
     private DotNetObjectReference<Day>? _self;
     private readonly HashSet<string> _expanded = new(StringComparer.Ordinal);
-
-    private IReadOnlyList<string> EntryOrder => Config.Locations.EntryOrder;
 
     /// <summary>A row of the Activities table: an entry (with its activities), or one activity.</summary>
     private sealed record ActivityRow(ActivityResult? Item, string? EntryId, List<ActivityResult> Members);
@@ -573,7 +572,7 @@ else
     private List<GroupTarget> Targets(ActivityResult item, List<ActivityResult> visible)
     {
         List<GroupTarget> targets = [];
-        if (Entries.WhyNot(item, EntryOrder) is not null)
+        if (Entries.WhyNot(item) is not null)
         {
             return targets;
         }
@@ -585,7 +584,7 @@ else
 
         foreach (IGrouping<string, ActivityResult> entry in visible.Where(other => other.EntryId is not null && other.EntryId != item.EntryId).GroupBy(other => other.EntryId!))
         {
-            if (Entries.WhyNotTogether(item, entry.First(), EntryOrder) is null)
+            if (Entries.WhyNotTogether(item, entry.First()) is null)
             {
                 targets.Add(new GroupTarget($"entry:{entry.Key}", $"Entry: {FirstLine(EntryLine(entry.Key)?.Description)}"));
             }
@@ -593,7 +592,7 @@ else
 
         foreach (ActivityResult other in visible.Where(other => other.EntryId is null && other.PieceId != item.PieceId))
         {
-            if (Entries.WhyNotTogether(item, other, EntryOrder) is null)
+            if (Entries.WhyNotTogether(item, other) is null)
             {
                 targets.Add(new GroupTarget($"piece:{other.PieceId}", $"{TimeText(other)} {other.Description}"));
             }
@@ -627,7 +626,7 @@ else
             {
                 string reason = other.EntryId is not null && other.EntryId == item.EntryId
                     ? "it's already in this entry"
-                    : Entries.WhyNotTogether(item, other, EntryOrder) ?? "";
+                    : Entries.WhyNotTogether(item, other) ?? "";
                 why[$"piece:{other.PieceId}"] = Lower(reason);
                 if (other.EntryId is { } entry && !keys.Contains($"entry:{entry}"))
                 {
@@ -697,7 +696,7 @@ else
             return Task.CompletedTask;
         }
 
-        if (Entries.WhyNotTogether(item, other, EntryOrder) is { } reason)
+        if (Entries.WhyNotTogether(item, other) is { } reason)
         {
             Snackbar.Add($"Can't group these: {Lower(reason)}.", Severity.Warning);
             return Task.CompletedTask;
@@ -742,6 +741,18 @@ else
         Snackbar.Add("Entry broken up; its work is back on its usual lines.", Severity.Info);
     }
 
+    /// <summary>One click, no reason: stores the kinds of mix there are now, so only a new kind brings the marker back.</summary>
+    private void DismissWarning(TimesheetLine line)
+    {
+        if (line.EntryId is not { } entryId)
+        {
+            return;
+        }
+
+        List<EntryWarningKind> present = [.. line.Warnings.Select(warning => warning.Kind)];
+        Workspace.UpdateJournal(journal => Entries.Dismiss(journal, entryId, present));
+    }
+
     private void ToggleEntry(string entryId)
     {
         if (!_expanded.Remove(entryId))
@@ -763,6 +774,7 @@ else
             { dialog => dialog.EntryId, entryId },
             { dialog => dialog.Items, members },
             { dialog => dialog.Current, Workspace.Journal.Entries.GetValueOrDefault(entryId) },
+            { dialog => dialog.Line, EntryLine(entryId) },
             { dialog => dialog.Attached, Sheet.CandidatesOfEntry(entryId).ToList() },
         };
         await Dialogs.ShowAsync<EntryDialog>("Describe this entry", parameters, new DialogOptions { MaxWidth = MaxWidth.Medium, FullWidth = true, CloseButton = true });

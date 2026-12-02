@@ -17,7 +17,7 @@ An unbroken stretch of one agent session's activity, ended by a pause longer tha
 _Avoid_: Chunk, segment, burst
 
 **Entry**:
-Agent blocks and manual entries of one day and category that the user grouped to log as one timesheet line, rounded on its own and described by the titles they tick or in their own words. Meetings never join one, and neither does work at a location outside the entry order (Entelect, then Client, then Home), which also picks the entry's location.
+Any activities of one day (agent blocks, manual entries and calendar events, whatever their project or category) that the user grouped to log as one timesheet line, rounded on its own and described by the titles they tick or in their own words. Its category and location are those of the activity it was made on (the drop target) and stay with it until changed; every member stays in it. An entry that mixes clients or mappings, mixes categories or includes a calendar event shows an amber warning, which one click dismisses until a new kind of mix appears.
 _Avoid_: Group (reserved for mapping), bundle, merge
 
 **Manual entry**:

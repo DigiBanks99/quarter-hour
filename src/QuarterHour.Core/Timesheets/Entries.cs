@@ -4,45 +4,24 @@ using QuarterHour.Core.Model;
 namespace QuarterHour.Core.Timesheets;
 
 /// <summary>
-/// What may be grouped into an entry. An entry holds agent blocks and manual entries of one day and one category, at
-/// a location in <see cref="Configuration.LocationSettings.EntryOrder"/>; meetings never join.
+/// What may be grouped into an entry: any activities of one day, whatever their project, category or source (calendar
+/// events included). An entry has one category and one location for its whole life, taken from the activity it was made
+/// on (the drop target) and kept in the journal; dropping onto an entry keeps the entry's.
 /// </summary>
 public static class Entries
 {
     /// <summary>Why an activity can't be in an entry at all, or null when it can.</summary>
-    public static string? WhyNot(ActivitySource source, bool isCounting, string? categoryId, string location, IReadOnlyList<string> entryOrder)
+    public static string? WhyNot(ActivityResult item) => item.IsCounting ? null : "It's left out";
+
+    /// <summary>Why two activities can't share an entry, or null when they can. Only the day matters.</summary>
+    public static string? WhyNotTogether(ActivityResult item, ActivityResult other)
     {
-        if (source == ActivitySource.Calendar)
-        {
-            return "Meetings stay on lines of their own";
-        }
-
-        if (!isCounting)
-        {
-            return "It's left out";
-        }
-
-        if (categoryId is null)
-        {
-            return "It needs a category first";
-        }
-
-        return Rank(location, entryOrder) < 0 ? $"Work at {location} can't be grouped" : null;
-    }
-
-    /// <inheritdoc cref="WhyNot(ActivitySource, bool, string?, string, IReadOnlyList{string})"/>
-    public static string? WhyNot(ActivityResult item, IReadOnlyList<string> entryOrder) =>
-        WhyNot(item.Activity.Source, item.IsCounting, item.CategoryId, item.Location.Name, entryOrder);
-
-    /// <summary>Why two activities can't share an entry, or null when they can.</summary>
-    public static string? WhyNotTogether(ActivityResult item, ActivityResult other, IReadOnlyList<string> entryOrder)
-    {
-        if (WhyNot(item, entryOrder) is { } reason)
+        if (WhyNot(item) is { } reason)
         {
             return reason;
         }
 
-        if (WhyNot(other, entryOrder) is { } otherReason)
+        if (WhyNot(other) is { } otherReason)
         {
             return otherReason;
         }
@@ -52,21 +31,20 @@ public static class Entries
             return "It's the same activity";
         }
 
-        if (item.Date != other.Date)
-        {
-            return "Entries stay within one day";
-        }
-
-        return item.CategoryId != other.CategoryId ? "Only work of the same category can be grouped" : null;
+        return item.Date != other.Date ? "Entries stay within one day" : null;
     }
 
-    /// <summary>An entry's location: the first of its activities' locations in <paramref name="entryOrder"/>.</summary>
+    /// <summary>
+    /// The location of an entry made before entries kept their own: the first of its activities' locations in
+    /// <paramref name="entryOrder"/>, with locations outside the order last.
+    /// </summary>
     public static string LocationOf(IEnumerable<string> locations, IReadOnlyList<string> entryOrder) =>
-        locations.OrderBy(location => Rank(location, entryOrder)).First();
+        locations.OrderBy(location => Rank(location, entryOrder) is var rank and >= 0 ? rank : int.MaxValue).First();
 
     /// <summary>
-    /// Puts <paramref name="item"/> in <paramref name="target"/>'s entry, or in a new entry with it. Check
-    /// <see cref="WhyNotTogether"/> first. Leaving another entry may break that one up. Returns the entry's id.
+    /// Puts <paramref name="item"/> in <paramref name="target"/>'s entry, or in a new entry with it that takes the
+    /// target's category and location. Check <see cref="WhyNotTogether"/> first. Leaving another entry may break that
+    /// one up. Returns the entry's id.
     /// </summary>
     public static string Join(Journal journal, ActivityResult item, ActivityResult target, IEnumerable<ActivityResult> activities)
     {
@@ -85,10 +63,54 @@ public static class Entries
         if (target.EntryId is null)
         {
             SetEntry(journal, target, entry);
+            EntryOverride made = journal.Entries.GetValueOrDefault(entry) ?? new EntryOverride();
+            made.CategoryId = target.CategoryId;
+            made.Location = target.Location.Name;
+            journal.Entries[entry] = made;
         }
 
         SetEntry(journal, item, entry);
         return entry;
+    }
+
+    /// <summary>
+    /// Moves an entry to another category and location. Null leaves a part as it is, and
+    /// <paramref name="categoryId"/> is kept as the entry's own even when no member has it.
+    /// </summary>
+    public static void Recategorise(Journal journal, string entry, string? categoryId, string? location)
+    {
+        if (categoryId is null && string.IsNullOrWhiteSpace(location))
+        {
+            return;
+        }
+
+        EntryOverride change = journal.Entries.GetValueOrDefault(entry) ?? new EntryOverride();
+        change.CategoryId = categoryId ?? change.CategoryId;
+        change.Location = string.IsNullOrWhiteSpace(location) ? change.Location : location;
+        journal.Entries[entry] = change;
+    }
+
+    /// <summary>
+    /// Dismisses an entry's warning: stores the kinds of mix there are now, so the marker only returns when a kind not
+    /// stored appears. No reason is asked for, and kinds that go away are never forgotten.
+    /// </summary>
+    public static void Dismiss(Journal journal, string entry, IEnumerable<EntryWarningKind> present)
+    {
+        if (!present.Any())
+        {
+            return;
+        }
+
+        EntryOverride change = journal.Entries.GetValueOrDefault(entry) ?? new EntryOverride();
+        foreach (EntryWarningKind kind in present)
+        {
+            if (!change.Dismissed.Contains(kind.ToString()))
+            {
+                change.Dismissed.Add(kind.ToString());
+            }
+        }
+
+        journal.Entries[entry] = change;
     }
 
     /// <summary>Takes an activity out of its entry; an entry left with one activity is broken up.</summary>
@@ -146,11 +168,9 @@ public static class Entries
     /// </summary>
     public static void Describe(Journal journal, string entry, IEnumerable<string> unticked, string? description)
     {
-        EntryOverride change = new()
-        {
-            Unticked = unticked.Distinct(StringComparer.OrdinalIgnoreCase).ToList(),
-            Description = string.IsNullOrWhiteSpace(description) ? null : description.Trim(),
-        };
+        EntryOverride change = journal.Entries.GetValueOrDefault(entry) ?? new EntryOverride();
+        change.Unticked = unticked.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        change.Description = string.IsNullOrWhiteSpace(description) ? null : description.Trim();
         if (change.IsEmpty)
         {
             journal.Entries.Remove(entry);

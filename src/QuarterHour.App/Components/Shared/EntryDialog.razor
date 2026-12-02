@@ -5,6 +5,10 @@
         <MudText Typo="Typo.h6">Describe this entry</MudText>
     </TitleContent>
     <DialogContent>
+        <div class="qh-entry-where">
+            <CategorySelect Value="@_category" ValueChanged="value => _category = value" Label="Category" />
+            <LocationSelect Value="@_location" ValueChanged="value => _location = value" Label="Worked from" />
+        </div>
         <MudText Typo="Typo.body2" Class="qh-muted mb-2">
             Tick the messages the description should keep. The work behind an unticked message still counts its time.
         </MudText>
@@ -88,11 +92,16 @@
     /// <summary>How the entry is described now.</summary>
     [Parameter] public EntryOverride? Current { get; set; }
 
+    /// <summary>The entry's timesheet line, which says the category and location it is logged under now.</summary>
+    [Parameter] public TimesheetLine? Line { get; set; }
+
     /// <summary>The commits and pull requests attached to the entry, whose subjects it says.</summary>
     [Parameter] public IReadOnlyList<Placement> Attached { get; set; } = [];
 
     private readonly HashSet<string> _unticked = new(StringComparer.OrdinalIgnoreCase);
     private IReadOnlyList<EntryTitle> Titles { get; set; } = [];
+    private string? _category;
+    private string? _location;
     private bool _overriding;
     private string? _override;
 
@@ -106,6 +115,8 @@
     protected override void OnInitialized()
     {
         Titles = TimesheetBuilder.EntryTitles(Items, Attached, Workspace.Config.FriendlyProjectNames());
+        _category = Line?.CategoryId ?? Current?.CategoryId;
+        _location = Line?.Location ?? Current?.Location;
         if (Current is null)
         {
             return;
@@ -167,7 +178,13 @@
         // Words left exactly as the ticked titles say them aren't the user's own: keep following the ticks.
         string? description = UsingOwnWords && _override!.Trim() != Generated ? _override : null;
         List<string> unticked = [.. _unticked];
-        Workspace.UpdateJournal(journal => Entries.Describe(journal, EntryId, unticked, description));
+        string? category = _category;
+        string? location = _location;
+        Workspace.UpdateJournal(journal =>
+        {
+            Entries.Describe(journal, EntryId, unticked, description);
+            Entries.Recategorise(journal, EntryId, category, location);
+        });
         Dialog.Close(DialogResult.Ok(true));
     }
 

@@ -1,0 +1,19 @@
+@* The amber marker on an entry's row and its timesheet line: why the entry looks like a mistake, and a one-click dismiss. Shows nothing when there is nothing to warn about. *@
+@if (Line is not null && Line.ActiveWarnings.ToList() is { Count: > 0 } active)
+{
+    <span class="qh-entry-warning" data-entry-warning data-warning-kinds="@string.Join(' ', active.Select(warning => warning.Kind))">
+        <MudTooltip Text="@string.Join("\n", active.Select(warning => warning.Reason))" Style="white-space:pre-line">
+            <MudIcon Icon="@Icons.Material.Filled.WarningAmber" Size="Size.Small" Class="qh-entry-warning-icon" aria-label="@($"Warning: {string.Join("; ", active.Select(warning => warning.Reason))}")" />
+        </MudTooltip>
+        <MudTooltip Text="Dismiss the warning">
+            <MudIconButton Icon="@Icons.Material.Outlined.Close" Size="Size.Small" OnClick="() => OnDismiss.InvokeAsync(Line)" aria-label="Dismiss the warning" />
+        </MudTooltip>
+    </span>
+}
+
+@code {
+    [Parameter] public TimesheetLine? Line { get; set; }
+
+    /// <summary>Raised with the entry's line when the user dismisses the warning.</summary>
+    [Parameter] public EventCallback<TimesheetLine> OnDismiss { get; set; }
+}
