@@ -585,6 +585,7 @@ public sealed class BrowserTests(QuarterHourApp app)
         IPage day = await app.OpenPageAsync();
         await day.GotoAsync($"/day/{QuarterHourApp.SeededDay:yyyy-MM-dd}");
         await day.WaitForInteractiveAsync();
+        await Assertions.Expect(day.Locator(".qh-entry-row")).ToHaveCountAsync(1);
         int chips = await day.Locator(".qh-entry-row .qh-cand").CountAsync();
         await day.GetByRole(AriaRole.Tab, new PageGetByRoleOptions { NameRegex = new System.Text.RegularExpressions.Regex("Timesheet lines") }).ClickAsync();
         ILocator description = day.Locator(".qh-line-entry-description");
