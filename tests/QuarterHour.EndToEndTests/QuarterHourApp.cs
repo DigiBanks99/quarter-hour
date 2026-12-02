@@ -29,6 +29,12 @@ public sealed class QuarterHourApp : IAsyncInitializer, IAsyncDisposable
     /// <summary>The day the seeded session, commit and entry are on (a Monday).</summary>
     public static readonly DateOnly SeededDay = new(2026, 9, 14);
 
+    /// <summary>A Tuesday in October, with one session of three blocks (09:00, 11:00 and 14:00, ten minutes each).</summary>
+    public static readonly DateOnly SeededSessionDay = new(2026, 10, 13);
+
+    /// <summary>The Wednesday after it, with one session of two blocks, the first already in an entry with two manual entries.</summary>
+    public static readonly DateOnly SeededSplitDay = new(2026, 10, 14);
+
     /// <summary>The subject of the seeded commit, as the timesheet words it.</summary>
     public const string SeededCommitText = "Add export";
 
@@ -122,6 +128,10 @@ public sealed class QuarterHourApp : IAsyncInitializer, IAsyncDisposable
                 ["cwd"] = repository,
                 ["gitBranch"] = "main",
             })));
+        WriteSession(projectDirectory, "e2e-three", Path.Combine(_dataDirectory, "repositories", "e2e-search"),
+            "2026-10-13T07:00", "2026-10-13T07:05", "2026-10-13T09:00", "2026-10-13T09:05", "2026-10-13T12:00", "2026-10-13T12:05");
+        WriteSession(projectDirectory, "e2e-split", Path.Combine(_dataDirectory, "repositories", "e2e-search"),
+            "2026-10-14T07:00", "2026-10-14T07:10", "2026-10-14T09:00", "2026-10-14T09:10", "2026-10-14T09:20");
         AgentScannerSettings claude = config.Agents.Scanners.Single(scanner => scanner.Kind == AgentKind.ClaudeCode);
         claude.Enabled = true;
         claude.Paths = [sessions];
@@ -133,7 +143,29 @@ public sealed class QuarterHourApp : IAsyncInitializer, IAsyncDisposable
             journal.Overrides[$"manual:{id}"] = new ActivityOverride { Entry = "e2e-entry" };
         }
 
+        foreach ((string id, string description) in new[] { ("e2e-m3", "Write the notes"), ("e2e-m4", "Tidy the board") })
+        {
+            journal.ManualEntries.Add(new ManualEntry { Id = id, Date = SeededSplitDay, Minutes = 30, CategoryId = DefaultWorkspace.ClientDevelopment, Description = description });
+            journal.Overrides[$"manual:{id}"] = new ActivityOverride { Entry = "e2e-split-entry" };
+        }
+
+        // Only the morning block of the split session is in the entry; the day's page merges the rest in.
+        journal.Overrides["agent:claude-code:e2e-split:20261014T090000"] = new ActivityOverride { Entry = "e2e-split-entry" };
         store.SaveJournal(journal);
+    }
+
+    /// <summary>A Claude Code session made of messages at the given UTC times, in a folder that isn't a git repository.</summary>
+    private static void WriteSession(string projectDirectory, string sessionId, string folder, params string[] times)
+    {
+        Directory.CreateDirectory(folder);
+        File.WriteAllLines(Path.Combine(projectDirectory, $"{sessionId}.jsonl"), times
+            .Select((time, index) => JsonSerializer.Serialize(new Dictionary<string, object>
+            {
+                ["type"] = index % 2 == 0 ? "user" : "assistant",
+                ["timestamp"] = $"{time}:00.000Z",
+                ["cwd"] = folder,
+                ["gitBranch"] = "main",
+            })));
     }
 
     private static void Git(string folder, Dictionary<string, string> environment, params string[] arguments)

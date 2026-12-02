@@ -10,9 +10,27 @@
     <DialogContent>
         <MudText Typo="Typo.body2" Class="qh-muted mb-3">
             @Ui.LongDay(Item.Date) ·
-            @(Item.Activity.IsTimed ? $"{Ui.Time(Item.Start)}–{Ui.Time(Item.End)}" : "no set time") ·
-            measured @Ui.Duration(Item.Raw)@(Item.WasClipped ? $", counts {Ui.Duration(Item.Counted)} after overlaps" : "")
+            @(Item.Activity.IsTimed ? $"{Ui.Time(_row.Start)}–{Ui.Time(_row.End)}" : "no set time") ·
+            measured @Ui.Duration(_row.Raw)@(_row.WasClipped ? $", counts {Ui.Duration(_row.Counted)} after overlaps" : "")
         </MudText>
+        @if (_row.IsFolded)
+        {
+            <div class="qh-session-blocks mb-3" data-session-blocks>
+                <MudText Typo="Typo.subtitle2">@Ui.Plural(_row.Blocks.Count, "block") of this session today</MudText>
+                <MudText Typo="Typo.caption" Class="qh-muted">What you change here applies to all of them.</MudText>
+                <table class="qh-table">
+                    <tbody>
+                        @foreach (ActivityResult block in _row.Blocks)
+                        {
+                            <tr data-session-block>
+                                <td class="qh-nowrap">@Ui.Time(block.Start)–@Ui.Time(block.End)</td>
+                                <td class="qh-num qh-nowrap">@Ui.Duration(block.IsCounting ? block.Counted : block.Raw)</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
         <MudStack Spacing="3">
             <MudSwitch T="bool" @bind-Value="_excluded" Color="Color.Error" Label="Leave this out of the timesheet" />
             @if (!_excluded)
@@ -20,9 +38,9 @@
                 <CategorySelect @bind-Value="_categoryId" Label="Category" NullText="@AutomaticCategory" />
                 <LocationSelect @bind-Value="_location" Label="Location" NullText="@($"Automatic ({Item.Location.Name}, {Ui.OriginLabel(Item.Location.Origin)})")" />
                 <MudTextField T="string" @bind-Value="_description" Label="Description" Placeholder="@Item.Description" Variant="Variant.Outlined" Margin="Margin.Dense" Clearable="true" />
-                <MudNumericField T="int?" @bind-Value="_minutes" Label="Minutes (before rounding)" Placeholder="@(((int)Item.Counted.TotalMinutes).ToString(CultureInfo.InvariantCulture))"
+                <MudNumericField T="int?" @bind-Value="_minutes" Label="Minutes (before rounding)" Placeholder="@(((int)_row.Counted.TotalMinutes).ToString(CultureInfo.InvariantCulture))"
                                  Variant="Variant.Outlined" Margin="Margin.Dense" Min="0" Max="1440" Clearable="true"
-                                 HelperText="Leave empty to use the measured time." />
+                                 HelperText="@(_row.IsFolded ? "Shared across the blocks by their measured time. Leave empty to use the measured time." : "Leave empty to use the measured time.")" />
             }
             @if (Item.Status == ActivityStatus.Filtered || Item.Status == ActivityStatus.NotRelevant)
             {
@@ -34,7 +52,7 @@
         </MudStack>
     </DialogContent>
     <DialogActions>
-        @if (Item.Override is not null)
+        @if (_row.HasOverride)
         {
             <MudButton Color="Color.Default" OnClick="Reset" StartIcon="@Icons.Material.Outlined.Undo">Reset</MudButton>
         }
@@ -49,6 +67,11 @@
 
     [Parameter] public ActivityResult Item { get; set; } = default!;
 
+    /// <summary>Every block of the item's session that day, when it has several: what is saved here is saved on each.</summary>
+    [Parameter] public IReadOnlyList<ActivityResult> Blocks { get; set; } = [];
+
+    private SessionRow _row = default!;
+
     private bool _excluded;
     private string? _categoryId;
     private string? _location;
@@ -62,37 +85,49 @@
 
     protected override void OnInitialized()
     {
+        _row = new SessionRow(Blocks.Count > 0 ? Blocks : [Item]);
         ActivityOverride? current = Item.Override;
         _excluded = current?.Excluded == true;
         _categoryId = current?.CategoryId;
         _location = current?.Location;
         _description = current?.Description;
-        _minutes = current?.Minutes;
+        _minutes = _row.Blocks.All(block => block.Override?.Minutes is not null) ? _row.Blocks.Sum(block => block.Override!.Minutes) : null;
     }
 
     private void Save()
     {
-        bool wasLeftOut = Item.Match.Outcome is RuleOutcome.Filtered or RuleOutcome.NotRelevant;
-        ActivityOverride change = new()
-        {
-            Excluded = _excluded ? true : wasLeftOut && _categoryId is not null ? false : null,
-            CategoryId = _excluded ? null : _categoryId,
-            Location = _excluded ? null : _location,
-            Description = _excluded || string.IsNullOrWhiteSpace(_description) ? null : _description.Trim(),
-            Minutes = _excluded ? null : _minutes,
-            Entry = Item.Override?.Entry,
-        };
+        int?[] minutes = SessionRows.Share(_excluded ? null : _minutes, _row.Blocks.Select(block => block.Raw).ToList());
         Workspace.UpdateJournal(journal =>
         {
-            journal.Overrides.Remove(Item.Activity.Id);
-            journal.Overrides[Item.PieceId] = change;
+            for (int index = 0; index < _row.Blocks.Count; index++)
+            {
+                ActivityResult block = _row.Blocks[index];
+                bool blockWasLeftOut = block.Match.Outcome is RuleOutcome.Filtered or RuleOutcome.NotRelevant;
+                ActivityOverride change = new()
+                {
+                    Excluded = _excluded ? true : blockWasLeftOut && _categoryId is not null ? false : null,
+                    CategoryId = _excluded ? null : _categoryId,
+                    Location = _excluded ? null : _location,
+                    Description = _excluded || string.IsNullOrWhiteSpace(_description) ? null : _description.Trim(),
+                    Minutes = minutes[index],
+                    Entry = block.Override?.Entry,
+                };
+                journal.Overrides.Remove(block.Activity.Id);
+                journal.Overrides[block.PieceId] = change;
+            }
         });
         Dialog.Close(DialogResult.Ok(true));
     }
 
     private void Reset()
     {
-        Workspace.UpdateJournal(journal => Entries.ResetActivity(journal, Item));
+        Workspace.UpdateJournal(journal =>
+        {
+            foreach (ActivityResult block in _row.Blocks)
+            {
+                Entries.ResetActivity(journal, block);
+            }
+        });
         Dialog.Close(DialogResult.Ok(true));
     }
 }

@@ -31,6 +31,11 @@ public static class Entries
             return "It's the same activity";
         }
 
+        if (SessionRows.IsSessionBlock(item) && SessionRows.IsSessionBlock(other) && item.Date == other.Date && item.Activity.SessionId == other.Activity.SessionId)
+        {
+            return "It's the same session";
+        }
+
         return item.Date != other.Date ? "Entries stay within one day" : null;
     }
 
@@ -50,27 +55,58 @@ public static class Entries
     {
         List<ActivityResult> day = activities.Where(other => other.Date == item.Date).ToList();
         string entry = target.EntryId ?? WorkspaceConfig.NewId();
-        if (item.EntryId == entry)
+        List<ActivityResult> moving = SessionRows.BlocksOf(item, day).Where(block => block.IsCounting && block.EntryId != entry).ToList();
+        foreach (ActivityResult block in moving.Where(block => block.EntryId is not null))
         {
-            return entry;
-        }
-
-        if (item.EntryId is not null)
-        {
-            TakeOut(journal, item, day);
+            TakeOut(journal, block, day);
         }
 
         if (target.EntryId is null)
         {
-            SetEntry(journal, target, entry);
+            foreach (ActivityResult block in SessionRows.BlocksOf(target, day).Where(block => block.IsCounting))
+            {
+                SetEntry(journal, block, entry);
+            }
+
             EntryOverride made = journal.Entries.GetValueOrDefault(entry) ?? new EntryOverride();
             made.CategoryId = target.CategoryId;
             made.Location = target.Location.Name;
             journal.Entries[entry] = made;
         }
 
-        SetEntry(journal, item, entry);
+        foreach (ActivityResult block in moving)
+        {
+            SetEntry(journal, block, entry);
+        }
+
         return entry;
+    }
+
+    /// <summary>
+    /// Brings a session's blocks of a day that sit in different places into one entry (see
+    /// <see cref="SessionRows.EntryForSplit"/>). Returns whether the journal changed, so it is written once.
+    /// </summary>
+    public static bool MergeSplitSessions(Journal journal, IEnumerable<ActivityResult> activities)
+    {
+        List<ActivityResult> all = activities.ToList();
+        bool changed = false;
+        foreach (List<ActivityResult> blocks in SessionRows.Split(all).ToList())
+        {
+            string entry = SessionRows.EntryForSplit(blocks);
+            List<ActivityResult> day = all.Where(other => other.Date == blocks[0].Date).ToList();
+            foreach (ActivityResult block in blocks.Where(block => block.EntryId != entry))
+            {
+                if (block.EntryId is not null)
+                {
+                    TakeOut(journal, block, day);
+                }
+
+                SetEntry(journal, block, entry);
+                changed = true;
+            }
+        }
+
+        return changed;
     }
 
     /// <summary>
@@ -113,7 +149,9 @@ public static class Entries
         journal.Entries[entry] = change;
     }
 
-    /// <summary>Takes an activity out of its entry; an entry left with one activity is broken up.</summary>
+    /// <summary>
+    /// Takes an activity, and the rest of its session that day, out of its entry; an entry left with one row is broken up.
+    /// </summary>
     public static void TakeOut(Journal journal, ActivityResult item, IEnumerable<ActivityResult> activities)
     {
         if ((item.EntryId ?? item.Override?.Entry) is not { } entry)
@@ -121,9 +159,15 @@ public static class Entries
             return;
         }
 
-        SetEntry(journal, item, null);
-        List<ActivityResult> rest = Members(entry, activities).Where(other => other.PieceId != item.PieceId).ToList();
-        if (rest.Count(other => other.EntryId == entry) <= 1)
+        List<ActivityResult> all = activities.ToList();
+        List<ActivityResult> leaving = SessionRows.BlocksOf(item, all).Where(block => (block.EntryId ?? block.Override?.Entry) == entry).ToList();
+        foreach (ActivityResult block in leaving)
+        {
+            SetEntry(journal, block, null);
+        }
+
+        List<ActivityResult> rest = Members(entry, all).Where(other => leaving.All(block => block.PieceId != other.PieceId)).ToList();
+        if (SessionRows.Fold(rest.Where(other => other.EntryId == entry)).Count <= 1)
         {
             BreakUp(journal, entry, rest);
         }

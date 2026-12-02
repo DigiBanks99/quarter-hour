@@ -318,12 +318,163 @@ public sealed class BrowserTests(QuarterHourApp app)
         void ItShouldShowNoMarkerAnywhere() => (rowWarnings + lineWarnings).ShouldBe(0);
     }
 
-    private async Task<IPage> OpenDayAsync(string day)
+    [Test]
+    public async Task AThreeBlockSessionShowsAsOneRowWithItsTimeAddedUp()
+    {
+        IPage page = await OpenDayAsync($"{QuarterHourApp.SeededSessionDay:yyyy-MM-dd}", 10);
+        ILocator rows = page.Locator(".qh-activities tbody tr");
+        await Assertions.Expect(rows).ToHaveCountAsync(1);
+        string row = await rows.InnerTextAsync();
+        string tab = await page.GetByRole(AriaRole.Tab, new PageGetByRoleOptions { NameRegex = new System.Text.RegularExpressions.Regex("Activities") }).InnerTextAsync();
+        int timelineBlocks = await page.Locator(".qh-timeline .qh-blk").CountAsync();
+        bool crashed = await page.Locator("#blazor-error-ui").IsVisibleAsync();
+
+        await page.Context.CloseAsync();
+
+        ItShouldShowOneRowForTheSession();
+        ItShouldSayHowManyBlocksWereFolded();
+        ItShouldAddUpTheTimeInsteadOfUsingTheSpan();
+        ItShouldCountTheRowOnce();
+        ItShouldKeepEveryBlockOnTheTimeline();
+        ItShouldNotCrash();
+
+        void ItShouldShowOneRowForTheSession() => row.ShouldContain("e2e-search");
+
+        void ItShouldSayHowManyBlocksWereFolded() => row.ShouldContain("3 blocks");
+
+        void ItShouldAddUpTheTimeInsteadOfUsingTheSpan()
+        {
+            row.ShouldContain("30m");
+            row.ShouldNotContain("5h");
+        }
+
+        void ItShouldCountTheRowOnce() => tab.ShouldContain("(1)");
+
+        void ItShouldKeepEveryBlockOnTheTimeline() => timelineBlocks.ShouldBe(3);
+
+        void ItShouldNotCrash() => crashed.ShouldBeFalse();
+    }
+
+    [Test]
+    public async Task ASingleBlockSessionShowsNoBlockCount()
+    {
+        IPage page = await OpenDayAsync($"{QuarterHourApp.SeededDay:yyyy-MM-dd}", 9);
+        ILocator rows = page.Locator(".qh-activities tbody tr");
+        ILocator session = rows.Filter(new LocatorFilterOptions { HasText = "e2e-portal" });
+        await Assertions.Expect(session).ToHaveCountAsync(1);
+        string text = string.Join("\n", await rows.AllInnerTextsAsync());
+
+        await session.GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Edit this activity" }).ClickAsync();
+        ILocator dialog = page.Locator(".mud-dialog");
+        await Assertions.Expect(dialog).ToBeVisibleAsync();
+        int listedBlocks = await dialog.Locator("[data-session-block]").CountAsync();
+
+        await page.Context.CloseAsync();
+
+        ItShouldNotTalkOfBlocks();
+        ItShouldListNoBlocksInTheDialog();
+
+        void ItShouldNotTalkOfBlocks() => text.ShouldNotContain("block");
+
+        void ItShouldListNoBlocksInTheDialog() => listedBlocks.ShouldBe(0);
+    }
+
+    [Test]
+    public async Task TheDialogOfASessionRowListsItsBlocksAndSharesTheMinutesAcrossThem()
+    {
+        IPage page = await OpenDayAsync($"{QuarterHourApp.SeededSessionDay:yyyy-MM-dd}", 10);
+        ILocator row = page.Locator(".qh-activities tbody tr").First;
+        await row.GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Edit this activity" }).ClickAsync();
+        ILocator dialog = page.Locator(".mud-dialog");
+        await Assertions.Expect(dialog).ToBeVisibleAsync();
+        int listedBlocks = await dialog.Locator("[data-session-block]").CountAsync();
+        int editableInBlocks = await dialog.Locator("[data-session-blocks] input").CountAsync();
+
+        await dialog.GetByLabel("Category").ClickAsync();
+        await page.GetByRole(AriaRole.Option, new PageGetByRoleOptions { Name = "Development" }).First.ClickAsync();
+        await dialog.GetByLabel("Minutes (before rounding)").FillAsync("60");
+        await dialog.GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Save" }).ClickAsync();
+        await Assertions.Expect(dialog).ToHaveCountAsync(0);
+        await Assertions.Expect(row.Locator(".qh-num")).ToContainTextAsync("1h");
+        string timeAfter = await row.Locator(".qh-num").InnerTextAsync();
+        await ShowLinesAsync(page);
+        ILocator lines = page.Locator(".qh-lines tbody tr");
+        await Assertions.Expect(lines.First).ToBeVisibleAsync();
+        int lineCount = await lines.Filter(new LocatorFilterOptions { Has = page.Locator(".qh-col-hours input") }).CountAsync();
+        string categoryAfter = await lines.First.Locator(".qh-line-category").InnerTextAsync();
+        string hours = await lines.First.Locator(".qh-col-hours input").InputValueAsync();
+
+        await page.Context.CloseAsync();
+
+        ItShouldListEachBlockReadOnly();
+        ItShouldSetTheCategoryOnEveryBlock();
+        ItShouldShowTheTypedTimeOnTheRow();
+        ItShouldLogOneLineWithTheTypedTime();
+
+        void ItShouldListEachBlockReadOnly()
+        {
+            listedBlocks.ShouldBe(3);
+            editableInBlocks.ShouldBe(0);
+        }
+
+        void ItShouldSetTheCategoryOnEveryBlock() => categoryAfter.ShouldContain("Development");
+
+        void ItShouldShowTheTypedTimeOnTheRow() => timeAfter.ShouldContain("1h");
+
+        void ItShouldLogOneLineWithTheTypedTime()
+        {
+            lineCount.ShouldBe(1);
+            hours.ShouldBe("1.00");
+        }
+    }
+
+    [Test]
+    public async Task ASessionSplitAcrossAnEntryAndTheRestOfTheDayIsMergedIntoTheEntry()
+    {
+        IPage page = await OpenDayAsync($"{QuarterHourApp.SeededSplitDay:yyyy-MM-dd}", 10);
+        ILocator entryRow = page.Locator(".qh-entry-row");
+        await Assertions.Expect(entryRow).ToHaveCountAsync(1);
+        await Assertions.Expect(page.Locator(".qh-activities tbody tr")).ToHaveCountAsync(1);
+        string entryText = await entryRow.InnerTextAsync();
+        int rowsOutsideTheEntry = await page.Locator(".qh-activities tbody tr:not(.qh-entry-row)").CountAsync();
+
+        // The merge was written to the journal, so a fresh circuit finds the same.
+        IPage again = await OpenDayAsync($"{QuarterHourApp.SeededSplitDay:yyyy-MM-dd}", 10);
+        int entryRowsAgain = await again.Locator(".qh-entry-row").CountAsync();
+        int rowsOutsideAgain = await again.Locator(".qh-activities tbody tr:not(.qh-entry-row)").CountAsync();
+        await again.GetByRole(AriaRole.Tab, new PageGetByRoleOptions { NameRegex = new System.Text.RegularExpressions.Regex("Timesheet lines") }).ClickAsync();
+        await Assertions.Expect(again.Locator(".qh-lines tbody tr").First).ToBeVisibleAsync();
+        string linesText = string.Join(" | ", await again.Locator(".qh-lines tbody tr").AllInnerTextsAsync());
+        int lineCount = await again.Locator(".qh-lines tbody tr").Filter(new LocatorFilterOptions { Has = again.Locator(".qh-col-hours input") }).CountAsync();
+        string hours = await again.Locator(".qh-lines tbody tr").Locator(".qh-col-hours input").First.InputValueAsync();
+
+        await page.Context.CloseAsync();
+        await again.Context.CloseAsync();
+
+        ItShouldHaveTheSessionInTheEntry();
+        ItShouldLeaveNoSessionRowOutsideTheEntry();
+        ItShouldKeepItThereOnceWritten();
+        ItShouldLogOneLineWithAllTheTime();
+
+        void ItShouldHaveTheSessionInTheEntry() => entryText.ShouldContain("Entry of 3 activities");
+
+        void ItShouldLeaveNoSessionRowOutsideTheEntry() => rowsOutsideTheEntry.ShouldBe(0);
+
+        void ItShouldKeepItThereOnceWritten() => (entryRowsAgain, rowsOutsideAgain).ShouldBe((1, 0));
+
+        void ItShouldLogOneLineWithAllTheTime()
+        {
+            lineCount.ShouldBe(1, linesText);
+            hours.ShouldBe("1.75");
+        }
+    }
+
+    private async Task<IPage> OpenDayAsync(string day, int month = 11)
     {
         IPage page = await app.OpenPageAsync();
         await page.GotoAsync("/settings");
         await page.WaitForInteractiveAsync();
-        await page.ShowPeriodAsync(2026, 11);
+        await page.ShowPeriodAsync(2026, month);
         await page.GotoAsync($"/day/{day}");
         await page.WaitForInteractiveAsync();
         return page;
