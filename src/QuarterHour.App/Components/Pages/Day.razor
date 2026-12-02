@@ -92,7 +92,7 @@ else
             <div @ref="_groupRoot">
             <MudPaper Class="qh-panel" Elevation="0">
                 <MudTabs Elevation="0" Rounded="true" ApplyEffectsToContainer="true" TabPanelsClass="pt-3" @bind-ActivePanelIndex="_tab">
-                    <MudTabPanel Text="@($"Activities ({visible.Count})")">
+                    <MudTabPanel Text="@($"Activities ({SessionRows.Fold(visible).Count})")">
                         @if (Sheet.Unattributed.Count(candidate => candidate.Day(Workspace.TimeZone) == _date) is > 0 and var orphans)
                         {
                             <MudAlert Severity="Severity.Info" Dense="true" Class="mb-2">
@@ -130,7 +130,7 @@ else
                                                     <td class="qh-nowrap">@EntryTime(row.Members)</td>
                                                     <td>
                                                         <div class="qh-act-title" title="@entryLine?.Description"><MudIcon Icon="@Icons.Material.Outlined.Workspaces" Size="Size.Small" /> @FirstLine(entryLine?.Description)<EntryWarningMarker Line="entryLine" OnDismiss="DismissWarning" /></div>
-                                                        <div class="qh-act-meta">Entry of @Ui.Plural(row.Members.Count, "activity", "activities") · @string.Join(", ", row.Members.Select(member => member.Activity.GroupLabel).Distinct())</div>
+                                                        <div class="qh-act-meta">Entry of @Ui.Plural(SessionRows.Fold(row.Members).Count, "activity", "activities") · @string.Join(", ", row.Members.Select(member => member.Activity.GroupLabel).Distinct())</div>
                                                         @if (Sheet.CandidatesOfEntry(entryId).ToList() is { Count: > 0 } attachedToEntry)
                                                         {
                                                             <CandidateChips Items="@attachedToEntry" />
@@ -157,22 +157,23 @@ else
                                                 continue;
                                             }
 
-                                            ActivityResult item = row.Item!;
+                                            SessionRow session = row.Session!;
+                                            ActivityResult item = session.Lead;
                                             List<GroupTarget> targets = Targets(item, visible);
-                                            <tr class="@RowClass(item)" data-target="piece:@item.PieceId" @key="item.PieceId" @onclick="() => _selected = item.PieceId">
+                                            <tr class="@RowClass(session)" data-target="piece:@item.PieceId" @key="item.PieceId" @onclick="() => _selected = item.PieceId">
                                                 <td class="qh-col-handle">
                                                     @if (targets.Count > 0)
                                                     {
                                                         <span class="qh-drag" draggable="true" data-source="@item.PieceId" title="Drag onto other work to group them"><MudIcon Icon="@Icons.Material.Filled.DragIndicator" Size="Size.Small" /></span>
                                                     }
                                                 </td>
-                                                <td class="qh-nowrap">@(item.Activity.IsTimed ? $"{Ui.Time(item.Start)}–{Ui.Time(item.End)}" : item.Activity.IsAllDay ? "All day" : "—")</td>
+                                                <td class="qh-nowrap">@(item.Activity.IsTimed ? $"{Ui.Time(session.Start)}–{Ui.Time(session.End)}" : item.Activity.IsAllDay ? "All day" : "—")</td>
                                                 <td>
-                                                    <div class="qh-act-title"><MudIcon Icon="@Ui.SourceIcon(item.Activity.Source)" Size="Size.Small" /> @item.Description</div>
-                                                    <div class="qh-act-meta">@Meta(item)</div>
+                                                    <div class="qh-act-title"><MudIcon Icon="@Ui.SourceIcon(item.Activity.Source)" Size="Size.Small" /> @(session.IsFolded ? item.Activity.Title : item.Description)</div>
+                                                    <div class="qh-act-meta">@Meta(session)</div>
                                                     @if (item.Activity.Source == ActivitySource.Agent && Sheet.Candidates.Count > 0)
                                                     {
-                                                        <CandidateChips Items="@Sheet.CandidatesOf(item.Activity.Id).ToList()" ReassignHref="@($"mapping?view=commits&day={Ui.DateKey(_date)}")" />
+                                                        <CandidateChips Items="@session.Blocks.SelectMany(block => Sheet.CandidatesOf(block.Activity.Id)).ToList()" ReassignHref="@($"mapping?view=commits&day={Ui.DateKey(_date)}")" />
                                                     }
                                                     @if (item.Activity.Source == ActivitySource.Manual && ManualEntryId(item) is { } manualId && Sheet.CandidatesOfManualEntry(manualId).ToList() is { Count: > 0 } attachedToManual)
                                                     {
@@ -204,15 +205,15 @@ else
                                                     }
                                                 </td>
                                                 <td class="qh-num qh-nowrap">
-                                                    @if (item.WasClipped)
+                                                    @if (session.WasClipped)
                                                     {
-                                                        <MudTooltip Text="@ClippedText(item, all)">
-                                                            <span class="qh-clipped">@Ui.Duration(item.Counted)<small> of @Ui.Duration(item.Raw)</small></span>
+                                                        <MudTooltip Text="@ClippedText(session.Blocks.First(block => block.WasClipped), all)">
+                                                            <span class="qh-clipped">@Ui.Duration(session.Counted)<small> of @Ui.Duration(session.Raw)</small></span>
                                                         </MudTooltip>
                                                     }
                                                     else
                                                     {
-                                                        <span class="@(item.IsCounting ? "" : "qh-muted")">@Ui.Duration(item.IsCounting ? item.Counted : item.Raw)</span>
+                                                        <span class="@(item.IsCounting ? "" : "qh-muted")">@Ui.Duration(item.IsCounting ? session.Counted : session.Raw)</span>
                                                     }
                                                 </td>
                                                 <td class="qh-nowrap qh-actions">
@@ -246,9 +247,9 @@ else
                                                             </MudTooltip>
                                                         }
                                                         <MudTooltip Text="Edit">
-                                                            <MudIconButton Icon="@Icons.Material.Outlined.Edit" Size="Size.Small" OnClick="() => EditAsync(item)" />
+                                                            <MudIconButton Icon="@Icons.Material.Outlined.Edit" Size="Size.Small" OnClick="() => EditAsync(item)" aria-label="Edit this activity" />
                                                         </MudTooltip>
-                                                        @if (item.Override is not null)
+                                                        @if (session.HasOverride)
                                                         {
                                                             <MudTooltip Text="Undo my changes">
                                                                 <MudIconButton Icon="@Icons.Material.Outlined.Undo" Size="Size.Small" OnClick="() => ResetOverride(item)" />
@@ -402,7 +403,34 @@ else
             _date = date;
             _selected = null;
             UiState.ShowDate(date);
+            MergeSplitSessions();
         }
+    }
+
+    protected override Task OnSheetLoadedAsync()
+    {
+        MergeSplitSessions();
+        return Task.CompletedTask;
+    }
+
+    /// <summary>
+    /// A journal may hold a session's blocks of the day in different places. The first time the day is shown they are
+    /// merged into one entry and written back; after that nothing is split, so this does nothing.
+    /// </summary>
+    private void MergeSplitSessions()
+    {
+        if (Sheet is null)
+        {
+            return;
+        }
+
+        IReadOnlyList<ActivityResult> activities = Sheet.Activities.Where(item => item.Date == _date).ToList();
+        if (!SessionRows.Split(activities).Any())
+        {
+            return;
+        }
+
+        Workspace.UpdateJournal(journal => Entries.MergeSplitSessions(journal, activities));
     }
 
     private void Go(DateOnly date) => Navigation.NavigateTo($"day/{Ui.DateKey(date)}");
@@ -425,8 +453,9 @@ else
         return $"Automatic: {automatic.Name}";
     }
 
-    private static string Meta(ActivityResult item)
+    private static string Meta(SessionRow session)
     {
+        ActivityResult item = session.Lead;
         Activity activity = item.Activity;
         return activity.Source switch
         {
@@ -443,7 +472,8 @@ else
                 activity.Agent,
                 activity.GroupLabel,
                 activity.Branch,
-                Ui.Plural(activity.MessageCount, "message"),
+                Ui.Plural(session.Blocks.Sum(block => block.Activity.MessageCount), "message"),
+                session.IsFolded ? Ui.Plural(session.Blocks.Count, "block") : null,
             }.Where(part => !string.IsNullOrWhiteSpace(part))),
             _ => "Manual entry",
         };
@@ -528,7 +558,7 @@ else
     private readonly HashSet<string> _expanded = new(StringComparer.Ordinal);
 
     /// <summary>A row of the Activities table: an entry (with its activities), or one activity.</summary>
-    private sealed record ActivityRow(ActivityResult? Item, string? EntryId, List<ActivityResult> Members);
+    private sealed record ActivityRow(SessionRow? Session, string? EntryId, List<ActivityResult> Members);
 
     /// <summary>Where an activity can go: another activity, an entry, or out of its own entry.</summary>
     private sealed record GroupTarget(string Key, string Label)
@@ -545,11 +575,11 @@ else
     {
         List<ActivityRow> rows = [];
         HashSet<string> shown = new(StringComparer.Ordinal);
-        foreach (ActivityResult item in visible)
+        foreach (SessionRow session in SessionRows.Fold(visible))
         {
-            if (item.EntryId is not { } entry)
+            if (session.Lead.EntryId is not { } entry)
             {
-                rows.Add(new ActivityRow(item, null, []));
+                rows.Add(new ActivityRow(session, null, []));
                 continue;
             }
 
@@ -562,7 +592,7 @@ else
             rows.Add(new ActivityRow(null, entry, members));
             if (_expanded.Contains(entry))
             {
-                rows.AddRange(members.Select(member => new ActivityRow(member, null, [])));
+                rows.AddRange(SessionRows.Fold(members).Select(member => new ActivityRow(member, null, [])));
             }
         }
 
@@ -786,13 +816,17 @@ else
 
     private TimesheetLine? EntryLine(string entryId) => Sheet?.Lines.FirstOrDefault(line => line.EntryId == entryId);
 
-    private string RowClass(ActivityResult item) => string.Join(" ", new[]
+    private string RowClass(SessionRow session) => string.Join(" ", new[]
     {
-        item.PieceId == _selected ? "qh-row-selected" : null,
-        item.EntryId is not null ? "qh-entry-member" : null,
+        _selected is not null && session.Contains(_selected) ? "qh-row-selected" : null,
+        session.Lead.EntryId is not null ? "qh-entry-member" : null,
     }.OfType<string>());
 
-    private static string TimeText(ActivityResult item) => item.Activity.IsTimed ? $"{Ui.Time(item.Start)}–{Ui.Time(item.End)}" : "—";
+    private string TimeText(ActivityResult item)
+    {
+        SessionRow session = new(SessionRows.BlocksOf(item, Sheet?.Activities ?? [item]));
+        return item.Activity.IsTimed ? $"{Ui.Time(session.Start)}–{Ui.Time(session.End)}" : "—";
+    }
 
     private static string EntryTime(List<ActivityResult> members)
     {
@@ -847,15 +881,14 @@ else
         journal.Days[key] = day;
     });
 
-    private void UpdateOverride(ActivityResult item, Action<ActivityOverride> change) => Workspace.UpdateJournal(journal =>
+    /// <summary>Changes the activity's override, and those of the rest of its session that day, so a row acts on all its blocks.</summary>
+    private void UpdateOverride(ActivityResult item, Action<ActivityOverride, ActivityResult> change)
     {
-        ActivityOverride current = journal.Overrides.GetValueOrDefault(item.PieceId) ?? journal.Overrides.GetValueOrDefault(item.Activity.Id) ?? new ActivityOverride();
-        change(current);
-        journal.Overrides.Remove(item.Activity.Id);
-        journal.Overrides[item.PieceId] = current;
-    });
+        IReadOnlyList<ActivityResult> activities = Sheet?.Activities ?? [item];
+        Workspace.UpdateJournal(journal => SessionRows.UpdateOverrides(journal, item, activities, change));
+    }
 
-    private void SetCategory(ActivityResult item, string? categoryId) => UpdateOverride(item, current => current.CategoryId = categoryId);
+    private void SetCategory(ActivityResult item, string? categoryId) => UpdateOverride(item, (current, _) => current.CategoryId = categoryId);
 
     private void SetLocation(ActivityResult item, string? location)
     {
@@ -865,24 +898,35 @@ else
             return;
         }
 
-        UpdateOverride(item, current => current.Location = location);
+        UpdateOverride(item, (current, _) => current.Location = location);
     }
 
-    private void SetExcluded(ActivityResult item, bool excluded) => UpdateOverride(item, current =>
+    private void SetExcluded(ActivityResult item, bool excluded) => UpdateOverride(item, (current, block) =>
     {
-        bool wasLeftOutByRule = item.Match.Outcome is RuleOutcome.Filtered or RuleOutcome.NotRelevant;
+        bool wasLeftOutByRule = block.Match.Outcome is RuleOutcome.Filtered or RuleOutcome.NotRelevant;
         current.Excluded = excluded ? true : wasLeftOutByRule ? false : null;
     });
 
-    private void ResetOverride(ActivityResult item) => Workspace.UpdateJournal(journal =>
+    private void ResetOverride(ActivityResult item)
     {
-        journal.Overrides.Remove(item.PieceId);
-        journal.Overrides.Remove(item.Activity.Id);
-    });
+        IReadOnlyList<ActivityResult> activities = Sheet?.Activities ?? [item];
+        Workspace.UpdateJournal(journal =>
+        {
+            foreach (ActivityResult block in SessionRows.BlocksOf(item, activities))
+            {
+                journal.Overrides.Remove(block.PieceId);
+                journal.Overrides.Remove(block.Activity.Id);
+            }
+        });
+    }
 
     private async Task EditAsync(ActivityResult item)
     {
-        DialogParameters<ActivityDialog> parameters = new() { { dialog => dialog.Item, item } };
+        DialogParameters<ActivityDialog> parameters = new()
+        {
+            { dialog => dialog.Item, item },
+            { dialog => dialog.Blocks, SessionRows.BlocksOf(item, Sheet?.Activities ?? [item]) },
+        };
         await Dialogs.ShowAsync<ActivityDialog>("Edit activity", parameters, new DialogOptions { MaxWidth = MaxWidth.Small, FullWidth = true, CloseButton = true });
     }
 
