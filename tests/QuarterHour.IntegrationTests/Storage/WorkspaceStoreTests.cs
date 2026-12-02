@@ -52,6 +52,50 @@ public sealed class WorkspaceStoreTests : IDisposable
     }
 
     [Test]
+    public void AJournalWrittenBeforeEntriesCouldBeTargetsIsLoaded()
+    {
+        File.WriteAllText(Path.Combine(_data.Path, "journal.json"), """{"candidates":{"commit:a1":{"blockId":"agent:x"},"pr:7":{"notRelevant":true}}}""");
+
+        Journal journal = _store.LoadJournal();
+
+        ItShouldLoadTheBlockTarget();
+        ItShouldLoadNotRelevant();
+        ItShouldHaveNoOtherTargets();
+
+        void ItShouldLoadTheBlockTarget() => journal.Candidates["commit:a1"].BlockId.ShouldBe("agent:x");
+
+        void ItShouldLoadNotRelevant() => journal.Candidates["pr:7"].NotRelevant.ShouldBeTrue();
+
+        void ItShouldHaveNoOtherTargets() => journal.Candidates.Values.ShouldAllBe(choice => choice.EntryId == null && choice.ManualEntryId == null);
+    }
+
+    [Test]
+    public void ACandidateAttachedToAnEntryAndAManualEntryIsSavedAndReloaded()
+    {
+        Journal journal = _store.LoadJournal();
+        journal.Candidates["commit:a1"] = new CandidateOverride { EntryId = "e1" };
+        journal.Candidates["commit:a2"] = new CandidateOverride { ManualEntryId = "m1" };
+        _store.SaveJournal(journal);
+
+        Journal reloaded = _store.LoadJournal();
+
+        ItShouldKeepTheEntryTarget();
+        ItShouldKeepTheManualEntryTarget();
+        ItShouldNotCallEitherEmpty();
+
+        void ItShouldKeepTheEntryTarget() => reloaded.Candidates["commit:a1"].ShouldSatisfyAllConditions(
+            choice => choice.EntryId.ShouldBe("e1"),
+            choice => choice.ManualEntryId.ShouldBeNull(),
+            choice => choice.BlockId.ShouldBeNull());
+
+        void ItShouldKeepTheManualEntryTarget() => reloaded.Candidates["commit:a2"].ShouldSatisfyAllConditions(
+            choice => choice.ManualEntryId.ShouldBe("m1"),
+            choice => choice.EntryId.ShouldBeNull());
+
+        void ItShouldNotCallEitherEmpty() => reloaded.Candidates.Values.ShouldAllBe(choice => !choice.IsEmpty);
+    }
+
+    [Test]
     public void TheJournalIsSaved()
     {
         Journal journal = _store.LoadJournal();

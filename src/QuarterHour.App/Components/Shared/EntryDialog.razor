@@ -88,13 +88,16 @@
     /// <summary>How the entry is described now.</summary>
     [Parameter] public EntryOverride? Current { get; set; }
 
+    /// <summary>The commits and pull requests attached to the entry, whose subjects it says.</summary>
+    [Parameter] public IReadOnlyList<Placement> Attached { get; set; } = [];
+
     private readonly HashSet<string> _unticked = new(StringComparer.OrdinalIgnoreCase);
     private IReadOnlyList<EntryTitle> Titles { get; set; } = [];
     private bool _overriding;
     private string? _override;
 
     /// <summary>What the ticked messages say, as the timesheet line would say it.</summary>
-    private string Generated => TimesheetBuilder.DescribeEntry(Items, _unticked);
+    private string Generated => TimesheetBuilder.DescribeEntry(Items, _unticked, Attached, Workspace.Config.FriendlyProjectNames());
 
     private bool UsingOwnWords => _overriding && !string.IsNullOrWhiteSpace(_override);
 
@@ -102,7 +105,7 @@
 
     protected override void OnInitialized()
     {
-        Titles = TimesheetBuilder.EntryTitles(Items);
+        Titles = TimesheetBuilder.EntryTitles(Items, Attached, Workspace.Config.FriendlyProjectNames());
         if (Current is null)
         {
             return;

@@ -207,4 +207,111 @@ public sealed class BrowserTests(QuarterHourApp app)
 
         void ItShouldStillCountTheUntickedTime() => hours.ShouldBe("3.00");
     }
+
+    [Test]
+    public async Task ACommitIsMovedToAnEntryAndPutBack()
+    {
+        IPage page = await app.OpenPageAsync();
+        List<string> consoleErrors = [];
+        page.Console += (_, message) =>
+        {
+            if (message.Type == "error")
+            {
+                consoleErrors.Add(message.Text);
+            }
+        };
+
+        // Tall enough to show the card and every target at once: the mouse can only reach what is on screen.
+        await page.SetViewportSizeAsync(1280, 1400);
+        await page.GotoAsync("/settings");
+        await page.WaitForInteractiveAsync();
+        await page.ShowPeriodAsync(2026, 9);
+        await page.NavigateAsync("Mapping");
+        await page.GetByRole(AriaRole.Button, new PageGetByRoleOptions { NameRegex = new System.Text.RegularExpressions.Regex("Commits & PRs") }).ClickAsync();
+        ILocator card = page.Locator(".qh-cand-card").Filter(new LocatorFilterOptions { HasText = QuarterHourApp.SeededCommitText });
+        await Assertions.Expect(card).ToBeVisibleAsync();
+        await card.ClickAsync();
+        string before = await page.Locator(".qh-detail-mapping").InnerTextAsync();
+        DayEntry entryBefore = await ReadEntryAsync();
+
+        await DragAsync(page, card.Locator(".qh-port-source"), page.Locator(".qh-target-entry"));
+        await Assertions.Expect(page.Locator(".qh-detail-mapping")).ToContainTextAsync("the entry on");
+        string moved = await page.Locator(".qh-detail-mapping").InnerTextAsync();
+        DayEntry entryAfter = await ReadEntryAsync();
+
+        await page.GetByRole(AriaRole.Button, new PageGetByRoleOptions { Name = "Undo my change" }).ClickAsync();
+        await Assertions.Expect(page.Locator(".qh-detail-mapping")).Not.ToContainTextAsync("the entry on");
+        DayEntry entryReset = await ReadEntryAsync();
+        bool crashed = await page.Locator("#blazor-error-ui").IsVisibleAsync();
+
+        await page.Context.CloseAsync();
+
+        ItShouldStartDescribedByTheSession();
+        ItShouldSayTheCommitOnTheEntryOnceMoved();
+        ItShouldKeepTheEntrysOwnTitles();
+        ItShouldNotChangeTheEntrysTime();
+        ItShouldShowTheCommitOnTheEntry();
+        ItShouldSayNothingOfTheCommitOncePutBack();
+        ItShouldNotCrashOrLogErrors();
+
+        void ItShouldStartDescribedByTheSession()
+        {
+            before.ShouldContain("by time");
+            before.ShouldNotContain("the entry");
+            entryBefore.Description.ShouldNotContain(QuarterHourApp.SeededCommitText);
+            entryBefore.Chips.ShouldBe(0);
+        }
+
+        void ItShouldSayTheCommitOnTheEntryOnceMoved()
+        {
+            moved.ShouldContain("moved here by you");
+            entryAfter.Description.ShouldContain($"e2e-portal: {QuarterHourApp.SeededCommitText}");
+        }
+
+        void ItShouldKeepTheEntrysOwnTitles() => QuarterHourApp.SeededEntryTitles.ShouldAllBe(title => entryAfter.Description.Contains(title));
+
+        void ItShouldNotChangeTheEntrysTime() => entryAfter.Hours.ShouldBe(entryBefore.Hours);
+
+        void ItShouldShowTheCommitOnTheEntry() => entryAfter.Chips.ShouldBe(1);
+
+        void ItShouldSayNothingOfTheCommitOncePutBack()
+        {
+            entryReset.Description.ShouldBe(entryBefore.Description);
+            entryReset.Chips.ShouldBe(0);
+        }
+
+        void ItShouldNotCrashOrLogErrors()
+        {
+            crashed.ShouldBeFalse();
+            consoleErrors.ShouldBeEmpty();
+        }
+    }
+
+    /// <summary>Pulls a line from a card's port to a target, as a person does with the mouse.</summary>
+    private static async Task DragAsync(IPage page, ILocator port, ILocator target)
+    {
+        LocatorBoundingBoxResult from = await port.BoundingBoxAsync() ?? throw new InvalidOperationException("The card has no port to pull from.");
+        LocatorBoundingBoxResult to = await target.BoundingBoxAsync() ?? throw new InvalidOperationException("The target isn't on show.");
+        await page.Mouse.MoveAsync(from.X + from.Width / 2, from.Y + from.Height / 2);
+        await page.Mouse.DownAsync();
+        await page.Mouse.MoveAsync(to.X + to.Width / 2, to.Y + to.Height / 2, new MouseMoveOptions { Steps = 12 });
+        await page.Mouse.UpAsync();
+    }
+
+    private sealed record DayEntry(string Description, string Hours, int Chips);
+
+    /// <summary>The seeded entry as the seeded day's page shows it: its timesheet line, and the commits attached to it.</summary>
+    private async Task<DayEntry> ReadEntryAsync()
+    {
+        IPage day = await app.OpenPageAsync();
+        await day.GotoAsync($"/day/{QuarterHourApp.SeededDay:yyyy-MM-dd}");
+        await day.WaitForInteractiveAsync();
+        int chips = await day.Locator(".qh-entry-row .qh-cand").CountAsync();
+        await day.GetByRole(AriaRole.Tab, new PageGetByRoleOptions { NameRegex = new System.Text.RegularExpressions.Regex("Timesheet lines") }).ClickAsync();
+        ILocator description = day.Locator(".qh-line-entry-description");
+        string text = (await description.InnerTextAsync()).Trim();
+        string hours = await day.Locator(".qh-lines tbody tr").Filter(new LocatorFilterOptions { Has = description }).Locator(".qh-col-hours input").InputValueAsync();
+        await day.Context.CloseAsync();
+        return new DayEntry(text, hours, chips);
+    }
 }

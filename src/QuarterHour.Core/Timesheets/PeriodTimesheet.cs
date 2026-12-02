@@ -192,5 +192,11 @@ public sealed record PeriodTimesheet
     /// <summary>The commits and pull requests describing a block of agent work.</summary>
     public IEnumerable<Placement> CandidatesOf(string blockId) => Candidates.Where(candidate => candidate.BlockId == blockId);
 
+    /// <summary>The commits and pull requests the user attached to an entry (a grouped timesheet line).</summary>
+    public IEnumerable<Placement> CandidatesOfEntry(string entryId) => Candidates.Where(candidate => candidate.AttachedEntryId == entryId);
+
+    /// <summary>The commits and pull requests the user attached to a manual entry.</summary>
+    public IEnumerable<Placement> CandidatesOfManualEntry(string manualEntryId) => Candidates.Where(candidate => candidate.AttachedManualEntryId == manualEntryId);
+
     public DaySummary? Day(DateOnly date) => Days.FirstOrDefault(day => day.Date == date);
 }

@@ -131,6 +131,10 @@ else
                                                     <td>
                                                         <div class="qh-act-title" title="@entryLine?.Description"><MudIcon Icon="@Icons.Material.Outlined.Workspaces" Size="Size.Small" /> @FirstLine(entryLine?.Description)</div>
                                                         <div class="qh-act-meta">Entry of @Ui.Plural(row.Members.Count, "activity", "activities") · @string.Join(", ", row.Members.Select(member => member.Activity.GroupLabel).Distinct())</div>
+                                                        @if (Sheet.CandidatesOfEntry(entryId).ToList() is { Count: > 0 } attachedToEntry)
+                                                        {
+                                                            <CandidateChips Items="@attachedToEntry" />
+                                                        }
                                                     </td>
                                                     <td></td>
                                                     <td class="qh-col-category"><CategoryLabel Category="CategoryOf(row.Members[0].CategoryId)" ShowGroup="false" /></td>
@@ -169,6 +173,10 @@ else
                                                     @if (item.Activity.Source == ActivitySource.Agent && Sheet.Candidates.Count > 0)
                                                     {
                                                         <CandidateChips Items="@Sheet.CandidatesOf(item.Activity.Id).ToList()" ReassignHref="@($"mapping?view=commits&day={Ui.DateKey(_date)}")" />
+                                                    }
+                                                    @if (item.Activity.Source == ActivitySource.Manual && ManualEntryId(item) is { } manualId && Sheet.CandidatesOfManualEntry(manualId).ToList() is { Count: > 0 } attachedToManual)
+                                                    {
+                                                        <CandidateChips Items="@attachedToManual" />
                                                     }
                                                 </td>
                                                 <td><StatusChip Status="item.Status" Reason="@Reason(item)" /></td>
@@ -755,9 +763,14 @@ else
             { dialog => dialog.EntryId, entryId },
             { dialog => dialog.Items, members },
             { dialog => dialog.Current, Workspace.Journal.Entries.GetValueOrDefault(entryId) },
+            { dialog => dialog.Attached, Sheet.CandidatesOfEntry(entryId).ToList() },
         };
         await Dialogs.ShowAsync<EntryDialog>("Describe this entry", parameters, new DialogOptions { MaxWidth = MaxWidth.Medium, FullWidth = true, CloseButton = true });
     }
+
+    /// <summary>The id of the manual entry an activity is, or null for any other activity.</summary>
+    private static string? ManualEntryId(ActivityResult item) =>
+        item.Activity.Id.StartsWith("manual:", StringComparison.Ordinal) ? item.Activity.Id["manual:".Length..] : null;
 
     private TimesheetLine? EntryLine(string entryId) => Sheet?.Lines.FirstOrDefault(line => line.EntryId == entryId);
 

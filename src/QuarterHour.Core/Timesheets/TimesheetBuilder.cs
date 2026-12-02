@@ -23,8 +23,15 @@ public sealed class TimesheetBuilder
     /// <summary>Agents running side by side split the overlapping time evenly.</summary>
     private static readonly IReadOnlySet<int> SharedPriorities = new HashSet<int> { AgentPriority };
 
-    public PeriodTimesheet Build(TimesheetPeriod period, WorkspaceConfig config, Journal journal, IReadOnlyList<Activity> sourceActivities, DateOnly? today = null)
+    /// <param name="candidates">
+    /// Where commits and pull requests went. Those the user attached to a manual entry or an entry add their subjects to
+    /// its description; they never add or move time.
+    /// </param>
+    public PeriodTimesheet Build(TimesheetPeriod period, WorkspaceConfig config, Journal journal, IReadOnlyList<Activity> sourceActivities, DateOnly? today = null,
+        IReadOnlyList<Placement>? candidates = null)
     {
+        IReadOnlyDictionary<string, string> friendlyNames = config.FriendlyProjectNames();
+        List<Placement> attached = [.. (candidates ?? []).Where(candidate => candidate.IsAttachedElsewhere)];
         WorkCalendar workCalendar = new(config.Targets);
         RuleEngine rules = new(config.Rules);
         LocationResolver locations = new(config.Locations, journal);
@@ -32,7 +39,7 @@ public sealed class TimesheetBuilder
         Dictionary<DateOnly, ResolvedLocation> dayLocations = period.Days().ToDictionary(day => day, locations.ForDay);
 
         List<Piece> pieces = [];
-        foreach (Activity activity in sourceActivities.Concat(ManualActivities(journal, period)))
+        foreach (Activity activity in sourceActivities.Concat(ManualActivities(journal, period, attached)))
         {
             RuleMatch match = rules.Classify(activity);
             foreach (Piece piece in Split(activity, period, workCalendar, config.Targets))
@@ -54,7 +61,7 @@ public sealed class TimesheetBuilder
             piece.Description = DescriptionFor(piece);
         }
 
-        List<TimesheetLine> lines = BuildLines(pieces, config.Rounding, config.Export.DefaultSentiment, journal, config.Locations.EntryOrder);
+        List<TimesheetLine> lines = BuildLines(pieces, config.Rounding, config.Export.DefaultSentiment, journal, config.Locations.EntryOrder, attached, friendlyNames);
         lines = TopUp(lines, pieces, config, categories, workCalendar, dayLocations, today);
         lines = ApplyLineOverrides(lines, journal);
         List<ActivityResult> results = pieces
@@ -77,7 +84,7 @@ public sealed class TimesheetBuilder
         };
     }
 
-    private static IEnumerable<Activity> ManualActivities(Journal journal, TimesheetPeriod period)
+    private static IEnumerable<Activity> ManualActivities(Journal journal, TimesheetPeriod period, IReadOnlyList<Placement> attached)
     {
         foreach (ManualEntry entry in journal.ManualEntries.Where(entry => period.Contains(entry.Date)))
         {
@@ -97,6 +104,8 @@ public sealed class TimesheetBuilder
                 GroupLabel = "Manual entries",
                 ManualCategoryId = entry.CategoryId,
                 ManualLocation = entry.Location,
+                Commits = [.. attached.Where(candidate => candidate.AttachedManualEntryId == entry.Id && candidate.Commit is not null).OrderBy(candidate => candidate.At).Select(candidate => candidate.Commit!)],
+                PullRequests = [.. attached.Where(candidate => candidate.AttachedManualEntryId == entry.Id && candidate.PullRequest is not null).OrderBy(candidate => candidate.At).Select(candidate => candidate.PullRequest!)],
             };
         }
     }
@@ -327,7 +336,12 @@ public sealed class TimesheetBuilder
             }
         }
 
-        return piece.Activity.Source == ActivitySource.Agent ? AgentWork.Describe(piece.Activity) : piece.Activity.Title;
+        return piece.Activity.Source switch
+        {
+            ActivitySource.Agent => AgentWork.Describe(piece.Activity),
+            ActivitySource.Manual => AgentWork.Extend(piece.Activity.Title, piece.Activity),
+            _ => piece.Activity.Title,
+        };
     }
 
     /// <summary>
@@ -337,13 +351,14 @@ public sealed class TimesheetBuilder
     /// Activities the user grouped into an entry (<see cref="ActivityOverride.Entry"/>) leave their usual lines first and
     /// are written as one line per entry, rounded on its own.
     /// </summary>
-    private static List<TimesheetLine> BuildLines(List<Piece> pieces, RoundingSettings rounding, string sentiment, Journal journal, IReadOnlyList<string> entryOrder)
+    private static List<TimesheetLine> BuildLines(List<Piece> pieces, RoundingSettings rounding, string sentiment, Journal journal, IReadOnlyList<string> entryOrder,
+        IReadOnlyList<Placement> attached, IReadOnlyDictionary<string, string> friendlyNames)
     {
         List<Piece> counting = pieces.Where(piece => piece.IsCounting).OrderBy(piece => piece.Start).ToList();
         List<(List<Piece> Pieces, List<LineDraft> Drafts)> rounded = [];
         foreach (List<Piece> entry in GroupEntries(counting, entryOrder))
         {
-            rounded.Add((entry, [EntryDraft(entry, journal, entryOrder)]));
+            rounded.Add((entry, [EntryDraft(entry, journal, entryOrder, attached, friendlyNames)]));
         }
 
         counting = counting.Where(piece => piece.EntryId is null).ToList();
@@ -458,7 +473,7 @@ public sealed class TimesheetBuilder
     /// either, its session's title, then anything that isn't agent work. Something said twice is said once, and an
     /// activity's time is spread evenly over what it says.
     /// </summary>
-    private static List<DescriptionPart> Parts(IReadOnlyList<IDescribable> group)
+    private static List<DescriptionPart> Parts(IReadOnlyList<IDescribable> group, IReadOnlyList<(string Project, string Text)>? attached = null)
     {
         List<DescriptionPart> parts = [];
         List<IDescribable> agentPieces = group.Where(piece => piece.Activity.Source == ActivitySource.Agent).ToList();
@@ -476,6 +491,15 @@ public sealed class TimesheetBuilder
                     .Distinct(StringComparer.OrdinalIgnoreCase)
                     .ToList();
                 Add(piece, project.Key, titles.Count == 0 ? [""] : titles);
+            }
+        }
+
+        // Attached candidates say their subject under their project and carry no time.
+        foreach ((string project, string text) in attached ?? [])
+        {
+            if (!parts.Any(existing => existing.Project == project && string.Equals(existing.Text, text, StringComparison.OrdinalIgnoreCase)))
+            {
+                parts.Add(new DescriptionPart(project, text));
             }
         }
 
@@ -608,7 +632,8 @@ public sealed class TimesheetBuilder
     /// An entry's one line. Its description is the user's own, or the ticked activities said the way a line says them
     /// (all of them when none is ticked); it is never split, only shortened to fit.
     /// </summary>
-    private static LineDraft EntryDraft(List<Piece> entry, Journal journal, IReadOnlyList<string> entryOrder)
+    private static LineDraft EntryDraft(List<Piece> entry, Journal journal, IReadOnlyList<string> entryOrder, IReadOnlyList<Placement> attached,
+        IReadOnlyDictionary<string, string> friendlyNames)
     {
         string entryId = entry[0].EntryId!;
         EntryOverride? change = journal.Entries.GetValueOrDefault(entryId);
@@ -619,7 +644,7 @@ public sealed class TimesheetBuilder
         }
         else
         {
-            description = EntryDescription(entry, change?.Unticked ?? []);
+            description = EntryDescription(entry, change?.Unticked ?? [], Attachments(attached.Where(candidate => candidate.AttachedEntryId == entryId), entry.Select(piece => piece.Activity), friendlyNames));
         }
 
         return new LineDraft($"line:{DayKey(entry[0].Date)}:entry:{entryId}", description, entry.Aggregate(TimeSpan.Zero, (total, piece) => total + piece.Counted), entry)
@@ -634,8 +659,9 @@ public sealed class TimesheetBuilder
     /// commit subject or session title under its project, and the description of anything else. A message several
     /// activities share is listed once.
     /// </summary>
-    public static IReadOnlyList<EntryTitle> EntryTitles(IEnumerable<ActivityResult> items) =>
-        Parts(items.OrderBy(item => item.Start).ToList())
+    public static IReadOnlyList<EntryTitle> EntryTitles(IEnumerable<ActivityResult> items, IEnumerable<Placement>? attached = null,
+        IReadOnlyDictionary<string, string>? friendlyNames = null) =>
+        Parts(items.OrderBy(item => item.Start).ToList(), Attachments(attached, items.Select(item => item.Activity), friendlyNames))
             .Select(part => new EntryTitle(Key(part), part.Project, part.Text, part.Time, part.Pieces.OfType<ActivityResult>().Select(item => item.PieceId).Distinct().ToList()))
             .ToList();
 
@@ -643,13 +669,30 @@ public sealed class TimesheetBuilder
     /// What an entry of these activities says when the user hasn't written its description: its ticked messages said
     /// the way a line says them (all of them when none is ticked), shortened to fit. The entry editor previews it.
     /// </summary>
-    public static string DescribeEntry(IEnumerable<ActivityResult> items, IEnumerable<string> unticked) =>
-        EntryDescription(items.OrderBy(item => item.Start).ToList(), unticked);
+    public static string DescribeEntry(IEnumerable<ActivityResult> items, IEnumerable<string> unticked, IEnumerable<Placement>? attached = null,
+        IReadOnlyDictionary<string, string>? friendlyNames = null) =>
+        EntryDescription(items.OrderBy(item => item.Start).ToList(), unticked, Attachments(attached, items.Select(item => item.Activity), friendlyNames));
 
-    private static string EntryDescription(IReadOnlyList<IDescribable> entry, IEnumerable<string> unticked)
+    /// <summary>
+    /// What attached candidates say: each one's subject under its project, named as the entry's own work for that
+    /// project names it, else by friendly name or repository.
+    /// </summary>
+    private static List<(string Project, string Text)> Attachments(IEnumerable<Placement>? attached, IEnumerable<Activity> activities, IReadOnlyDictionary<string, string>? friendlyNames)
+    {
+        List<Activity> members = [.. activities];
+        return (attached ?? [])
+            .OrderBy(candidate => candidate.At)
+            .Select(candidate => (
+                Project: members.FirstOrDefault(member => member.GroupKey.Equals("agent:" + candidate.ProjectKey, StringComparison.OrdinalIgnoreCase))?.GroupLabel
+                         ?? (friendlyNames?.GetValueOrDefault(candidate.ProjectKey) is { Length: > 0 } friendly ? friendly : candidate.ProjectKey),
+                Text: candidate.Text))
+            .ToList();
+    }
+
+    private static string EntryDescription(IReadOnlyList<IDescribable> entry, IEnumerable<string> unticked, IReadOnlyList<(string Project, string Text)>? attached = null)
     {
         HashSet<string> left = new(unticked, StringComparer.OrdinalIgnoreCase);
-        List<DescriptionPart> parts = Parts(entry);
+        List<DescriptionPart> parts = Parts(entry, attached);
         List<DescriptionPart> ticked = parts.Where(part => !left.Contains(Key(part))).ToList();
         string description = Describe(ticked.Count > 0 ? ticked : parts);
         return description.Length <= TimesheetLine.MaxDescriptionLength

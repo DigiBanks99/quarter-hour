@@ -1,4 +1,5 @@
 using QuarterHour.Core.Configuration;
+using QuarterHour.Core.Time;
 
 namespace QuarterHour.Core.Model;
 
@@ -23,7 +24,18 @@ public sealed record AttributionChoices
     /// <summary>Project key to friendly name: candidates may move between repositories that share one.</summary>
     public IReadOnlyDictionary<string, string> FriendlyNames { get; init; } = new Dictionary<string, string>();
 
-    public static AttributionChoices From(Journal journal, IReadOnlyDictionary<string, string> friendlyNames)
+    /// <summary>The entries (<see cref="ActivityOverride.Entry"/>) of the period, which candidates may be attached to.</summary>
+    public IReadOnlySet<string> EntryIds { get; init; } = new HashSet<string>();
+
+    /// <summary>The manual entries of the period, which candidates may be attached to.</summary>
+    public IReadOnlySet<string> ManualEntryIds { get; init; } = new HashSet<string>();
+
+    /// <param name="journal">The user's choices.</param>
+    /// <param name="friendlyNames">Project key to friendly name.</param>
+    /// <param name="period">The period attributed. Entries and manual entries outside it can't take a candidate; everything counts when null.</param>
+    /// <param name="activities">The period's activities, which say which entries belong to it.</param>
+    public static AttributionChoices From(Journal journal, IReadOnlyDictionary<string, string> friendlyNames, TimesheetPeriod? period = null,
+        IEnumerable<Activity>? activities = null)
     {
         Dictionary<string, string> entries = new(StringComparer.OrdinalIgnoreCase);
         foreach (ManualEntry entry in journal.ManualEntries)
@@ -34,86 +46,171 @@ public sealed record AttributionChoices
             }
         }
 
+        HashSet<string> manualIds = journal.ManualEntries
+            .Where(entry => period is not { } within || within.Contains(entry.Date))
+            .Select(entry => entry.Id)
+            .ToHashSet(StringComparer.Ordinal);
+        HashSet<string> inPeriod = (activities ?? []).Select(activity => activity.Id).Concat(manualIds.Select(id => $"manual:{id}")).ToHashSet(StringComparer.Ordinal);
+        HashSet<string> entryIds = journal.Overrides
+            .Where(pair => pair.Value.Entry is { Length: > 0 } && (period is not { } within || BelongsTo(pair.Key, within, inPeriod)))
+            .Select(pair => pair.Value.Entry!)
+            .ToHashSet(StringComparer.Ordinal);
+
         return new AttributionChoices
         {
             Overrides = new Dictionary<string, CandidateOverride>(journal.Candidates, StringComparer.OrdinalIgnoreCase),
             Entries = entries,
             FriendlyNames = friendlyNames,
+            EntryIds = entryIds,
+            ManualEntryIds = manualIds,
         };
+    }
+
+    /// <summary>An activity override is kept under the activity's id, or under "id@yyyy-MM-dd" for one day of an activity spanning several.</summary>
+    private static bool BelongsTo(string overrideKey, TimesheetPeriod period, HashSet<string> inPeriod)
+    {
+        int at = overrideKey.LastIndexOf('@');
+        if (at >= 0 && DateOnly.TryParseExact(overrideKey[(at + 1)..], "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out DateOnly day))
+        {
+            return period.Contains(day);
+        }
+
+        return inPeriod.Contains(overrideKey);
     }
 }
 
 /// <summary>
-/// Attributes candidates (commits and pull requests) to the blocks of agent work they describe. A candidate belongs to a
-/// block of the same project that was active when it was made, or that ended less than an idle gap before it (it was
-/// the block's last act). Of several such blocks, the one active at the time wins, else the one that ended most
-/// recently. A pull request first looks for blocks on its source branch, and takes the nearest of those at any distance.
-/// A claim beats all of that: a block whose transcript shows it made the candidate takes it (the earliest claim, if
-/// several do). A pull request id only claims when it was seen around the pull request's creation, since later
-/// sessions list and review pull requests too. The user's choices beat everything: a candidate made into a manual
-/// entry, or marked not relevant, describes no block, and one moved to a block goes there while that block exists and
-/// may take it (<see cref="CanTake"/>). Candidates no block can take are orphans. Candidates only describe time; they
-/// never add or move it.
+/// Attributes candidates (commits and pull requests) to the work they describe, in order:
+/// <list type="number">
+/// <item>A claim, across every session in every folder: a block whose transcript shows it made the candidate takes it
+/// (the earliest claim, if several do). A pull request id only claims when it was seen around the pull request's
+/// creation, since later sessions list and review pull requests too.</item>
+/// <item>A pull request's source branch: the nearest block of its project on that branch, at any distance.</item>
+/// <item>Time: of the blocks that touched the candidate's project, the one active when it was made, or that ended less
+/// than an idle gap before (it was the block's last act). Of several, the nearest wins. A block touched a project when
+/// its own project is that one (or shares its friendly name), or when its session claimed a candidate there that day.</item>
+/// <item>Otherwise the candidate is an orphan.</item>
+/// </list>
+/// The user's choices beat everything: a candidate made into a manual entry, or marked not relevant, describes no block,
+/// and one attached to a block, an entry or a manual entry of the period goes there while that target exists. Candidates
+/// only describe time; they never add or move it.
 /// </summary>
 public static class CandidateAttribution
 {
+    private sealed record Decision(CandidatePlace Place, Activity? Block = null, string? ManualEntryMadeFrom = null, string? AttachedEntryId = null, string? AttachedManualEntryId = null);
+
     public static AttributionResult Attribute(IReadOnlyList<Activity> activities, IReadOnlyList<Commit> commits, TimeSpan idleGap, TimeZoneInfo timeZone,
         IReadOnlyList<PullRequest>? pullRequests = null, AttributionChoices? choices = null)
     {
         choices ??= AttributionChoices.None;
-        Dictionary<string, List<Activity>> blocksByProject = activities
+        List<Activity> agentBlocks = activities
             .Where(activity => activity.Source == ActivitySource.Agent && ProjectNaming.KeyOfGroup(activity.GroupKey) is not null)
+            .DistinctBy(activity => activity.Id)
+            .ToList();
+        Dictionary<string, List<Activity>> blocksByProject = agentBlocks
             .GroupBy(activity => ProjectNaming.KeyOfGroup(activity.GroupKey)!, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(group => group.Key, group => group.ToList(), StringComparer.OrdinalIgnoreCase);
-        Dictionary<string, Activity> blocksById = blocksByProject.Values
-            .SelectMany(blocks => blocks)
-            .DistinctBy(block => block.Id)
-            .ToDictionary(block => block.Id, StringComparer.Ordinal);
-        List<Placement> placements = [];
+        Dictionary<string, Activity> blocksById = agentBlocks.ToDictionary(block => block.Id, StringComparer.Ordinal);
 
-        (CandidatePlace Place, Activity? Block, string? EntryId) Decide(string key, string projectKey, DateTimeOffset at, Func<(Activity? Block, bool Claimed)> automatic)
+        List<Commit> orderedCommits = [.. commits
+            .Where(commit => !CommitSubjects.IsNoise(commit.Subject))
+            .DistinctBy(commit => commit.Sha)
+            .OrderBy(commit => commit.AuthoredAt)];
+        List<PullRequest> orderedPullRequests = [.. (pullRequests ?? []).DistinctBy(pullRequest => pullRequest.Id).OrderBy(pullRequest => pullRequest.CreatedAt)];
+
+        // Claims first, over every block: they decide both who takes a candidate and which projects a session touched.
+        Dictionary<string, Activity?> claimants = [];
+        Dictionary<string, HashSet<(string Project, DateOnly Day)>> touched = new(StringComparer.Ordinal);
+        foreach (Commit commit in orderedCommits)
         {
-            if (choices.Entries.TryGetValue(key, out string? entryId))
+            Claim(CandidateKeys.Of(commit), commit.ProjectKey, commit.AuthoredAt, Claimant(agentBlocks, claim => claim.Claims(commit)));
+        }
+
+        foreach (PullRequest pullRequest in orderedPullRequests)
+        {
+            Claim(CandidateKeys.Of(pullRequest), pullRequest.ProjectKey, pullRequest.CreatedAt, Claimant(agentBlocks, claim => claim.Claims(pullRequest)
+                && claim.At >= pullRequest.CreatedAt - PullRequestClaimLead && claim.At <= pullRequest.CreatedAt + PullRequestClaimWindow));
+        }
+
+        void Claim(string key, string projectKey, DateTimeOffset at, Activity? claimant)
+        {
+            claimants[key] = claimant;
+            if (claimant is null)
             {
-                return (CandidatePlace.InEntry, null, entryId);
+                return;
+            }
+
+            string session = SessionOf(claimant);
+            if (!touched.TryGetValue(session, out HashSet<(string Project, DateOnly Day)>? seen))
+            {
+                touched[session] = seen = [];
+            }
+
+            seen.Add((ProjectName(projectKey, choices.FriendlyNames).ToLowerInvariant(), DayOf(at, timeZone)));
+        }
+
+        // The blocks that may take a candidate of this project by time: its own project's, and sessions that claimed work in it that day.
+        List<Activity> Touching(string projectKey, DateTimeOffset at)
+        {
+            string name = ProjectName(projectKey, choices.FriendlyNames).ToLowerInvariant();
+            DateOnly day = DayOf(at, timeZone);
+            return agentBlocks
+                .Where(block => string.Equals(ProjectName(ProjectNaming.KeyOfGroup(block.GroupKey)!, choices.FriendlyNames), name, StringComparison.OrdinalIgnoreCase)
+                                || (touched.TryGetValue(SessionOf(block), out HashSet<(string Project, DateOnly Day)>? seen) && seen.Contains((name, day))))
+                .ToList();
+        }
+
+        List<Placement> placements = [];
+        Decision Decide(string key, Activity? claimant, Func<Activity?> automatic)
+        {
+            if (choices.Entries.TryGetValue(key, out string? madeFrom))
+            {
+                return new Decision(CandidatePlace.InEntry, ManualEntryMadeFrom: madeFrom);
             }
 
             CandidateOverride? choice = choices.Overrides.GetValueOrDefault(key);
             if (choice?.NotRelevant == true)
             {
-                return (CandidatePlace.NotRelevant, null, null);
+                return new Decision(CandidatePlace.NotRelevant);
             }
 
-            if (choice?.BlockId is { } blockId && blocksById.TryGetValue(blockId, out Activity? chosen) && CanTake(chosen, projectKey, at, timeZone, choices.FriendlyNames))
+            // Manual moves are free: the only rule is that the target is in the period. A target that is gone is ignored.
+            if (choice?.BlockId is { } blockId && blocksById.TryGetValue(blockId, out Activity? chosen))
             {
-                return (CandidatePlace.Moved, chosen, null);
+                return new Decision(CandidatePlace.Moved, chosen);
             }
 
-            (Activity? block, bool claimed) = automatic();
-            return block is null ? (CandidatePlace.Unattributed, null, null) : (claimed ? CandidatePlace.Claimed : CandidatePlace.ByTime, block, null);
+            if (choice?.EntryId is { } entryId && choices.EntryIds.Contains(entryId))
+            {
+                return new Decision(CandidatePlace.Moved, AttachedEntryId: entryId);
+            }
+
+            if (choice?.ManualEntryId is { } manualEntryId && choices.ManualEntryIds.Contains(manualEntryId))
+            {
+                return new Decision(CandidatePlace.Moved, AttachedManualEntryId: manualEntryId);
+            }
+
+            if (claimant is not null)
+            {
+                return new Decision(CandidatePlace.Claimed, claimant);
+            }
+
+            return automatic() is { } block ? new Decision(CandidatePlace.ByTime, block) : new Decision(CandidatePlace.Unattributed);
         }
 
         Dictionary<string, List<Commit>> commitsByBlock = [];
         List<Commit> orphans = [];
-        foreach (Commit commit in commits
-                     .Where(commit => !CommitSubjects.IsNoise(commit.Subject))
-                     .DistinctBy(commit => commit.Sha)
-                     .OrderBy(commit => commit.AuthoredAt))
+        foreach (Commit commit in orderedCommits)
         {
-            DateTime at = TimeZoneInfo.ConvertTime(commit.AuthoredAt, timeZone).DateTime;
-            List<Activity>? blocks = blocksByProject.GetValueOrDefault(commit.ProjectKey);
-            (CandidatePlace place, Activity? block, string? entryId) = Decide(CandidateKeys.Of(commit), commit.ProjectKey, commit.AuthoredAt, () =>
+            string key = CandidateKeys.Of(commit);
+            Decision decision = Decide(key, claimants[key], () => Active(Touching(commit.ProjectKey, commit.AuthoredAt), TimeZoneInfo.ConvertTime(commit.AuthoredAt, timeZone).DateTime, idleGap));
+            Commit placed = commit with { Claimed = decision.Place == CandidatePlace.Claimed };
+            placements.Add(Place(key, decision, commit: placed));
+            if (decision.Block is not null)
             {
-                Activity? claimant = Claimant(blocks, claim => claim.Claims(commit));
-                return (claimant ?? Active(blocks, at, idleGap), claimant is not null);
-            });
-            Commit placed = commit with { Claimed = place == CandidatePlace.Claimed };
-            placements.Add(new Placement { Key = CandidateKeys.Of(commit), Commit = placed, Place = place, BlockId = block?.Id, EntryId = entryId });
-            if (block is not null)
-            {
-                Add(commitsByBlock, block.Id, placed);
+                Add(commitsByBlock, decision.Block.Id, placed);
             }
-            else if (place == CandidatePlace.Unattributed)
+            else if (decision.Place == CandidatePlace.Unattributed)
             {
                 orphans.Add(placed);
             }
@@ -121,23 +218,20 @@ public static class CandidateAttribution
 
         Dictionary<string, List<PullRequest>> pullRequestsByBlock = [];
         List<PullRequest> orphanPullRequests = [];
-        foreach (PullRequest pullRequest in (pullRequests ?? []).DistinctBy(pullRequest => pullRequest.Id).OrderBy(pullRequest => pullRequest.CreatedAt))
+        foreach (PullRequest pullRequest in orderedPullRequests)
         {
+            string key = CandidateKeys.Of(pullRequest);
             DateTime at = TimeZoneInfo.ConvertTime(pullRequest.CreatedAt, timeZone).DateTime;
-            List<Activity>? blocks = blocksByProject.GetValueOrDefault(pullRequest.ProjectKey);
-            (CandidatePlace place, Activity? block, string? entryId) = Decide(CandidateKeys.Of(pullRequest), pullRequest.ProjectKey, pullRequest.CreatedAt, () =>
+            Decision decision = Decide(key, claimants[key], () =>
+                OnBranch(blocksByProject.GetValueOrDefault(pullRequest.ProjectKey), pullRequest.SourceBranch, at)
+                ?? Active(Touching(pullRequest.ProjectKey, pullRequest.CreatedAt), at, idleGap));
+            PullRequest placed = pullRequest with { Claimed = decision.Place == CandidatePlace.Claimed };
+            placements.Add(Place(key, decision, pullRequest: placed));
+            if (decision.Block is not null)
             {
-                Activity? claimant = Claimant(blocks, claim => claim.Claims(pullRequest)
-                    && claim.At >= pullRequest.CreatedAt - PullRequestClaimLead && claim.At <= pullRequest.CreatedAt + PullRequestClaimWindow);
-                return (claimant ?? OnBranch(blocks, pullRequest.SourceBranch, at) ?? Active(blocks, at, idleGap), claimant is not null);
-            });
-            PullRequest placed = pullRequest with { Claimed = place == CandidatePlace.Claimed };
-            placements.Add(new Placement { Key = CandidateKeys.Of(pullRequest), PullRequest = placed, Place = place, BlockId = block?.Id, EntryId = entryId });
-            if (block is not null)
-            {
-                Add(pullRequestsByBlock, block.Id, placed);
+                Add(pullRequestsByBlock, decision.Block.Id, placed);
             }
-            else if (place == CandidatePlace.Unattributed)
+            else if (decision.Place == CandidatePlace.Unattributed)
             {
                 orphanPullRequests.Add(placed);
             }
@@ -155,24 +249,24 @@ public static class CandidateAttribution
         return new AttributionResult(result, orphans, orphanPullRequests, placements);
     }
 
-    /// <summary>
-    /// Whether a block may describe a candidate the user moves onto it: the block is agent work in the same project (or
-    /// one sharing its friendly name), on the candidate's day or the day either side of it.
-    /// </summary>
-    public static bool CanTake(Activity block, string projectKey, DateTimeOffset at, TimeZoneInfo timeZone, IReadOnlyDictionary<string, string>? friendlyNames = null)
+    private static Placement Place(string key, Decision decision, Commit? commit = null, PullRequest? pullRequest = null) => new()
     {
-        if (block.Source != ActivitySource.Agent || ProjectNaming.KeyOfGroup(block.GroupKey) is not { } blockKey
-            || !string.Equals(ProjectName(blockKey, friendlyNames), ProjectName(projectKey, friendlyNames), StringComparison.OrdinalIgnoreCase))
-        {
-            return false;
-        }
-
-        int day = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(at, timeZone).DateTime).DayNumber;
-        return day >= DateOnly.FromDateTime(block.Start).DayNumber - 1 && day <= DateOnly.FromDateTime(block.End).DayNumber + 1;
-    }
+        Key = key,
+        Commit = commit,
+        PullRequest = pullRequest,
+        Place = decision.Place,
+        BlockId = decision.Block?.Id,
+        EntryId = decision.ManualEntryMadeFrom,
+        AttachedEntryId = decision.AttachedEntryId,
+        AttachedManualEntryId = decision.AttachedManualEntryId,
+    };
 
     private static string ProjectName(string key, IReadOnlyDictionary<string, string>? friendlyNames) =>
         friendlyNames?.GetValueOrDefault(key) is { Length: > 0 } name ? name : key;
+
+    private static string SessionOf(Activity block) => block.SessionId is { Length: > 0 } session ? $"{block.Agent}:{session}" : block.Id;
+
+    private static DateOnly DayOf(DateTimeOffset at, TimeZoneInfo timeZone) => DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(at, timeZone).DateTime);
 
     /// <summary>How long after a pull request's creation its id still claims it; later mentions are reviews and lookups.</summary>
     public static readonly TimeSpan PullRequestClaimWindow = TimeSpan.FromMinutes(30);
@@ -180,19 +274,23 @@ public static class CandidateAttribution
     /// <summary>Slack for clocks: a claim may be stamped a little before Azure DevOps stamped the creation.</summary>
     private static readonly TimeSpan PullRequestClaimLead = TimeSpan.FromMinutes(5);
 
-    private static Activity? Claimant(List<Activity>? blocks, Func<Claim, bool> claims) =>
-        blocks?
+    /// <summary>The block that claimed first; of equal claims, the one that started first.</summary>
+    private static Activity? Claimant(IEnumerable<Activity> blocks, Func<Claim, bool> claims) =>
+        blocks
             .Select(block => (Block: block, First: block.Claims.Where(claims).Select(claim => (DateTimeOffset?)claim.At).Min()))
             .Where(candidate => candidate.First is not null)
             .OrderBy(candidate => candidate.First)
+            .ThenBy(candidate => candidate.Block.Start)
+            .ThenBy(candidate => candidate.Block.Id, StringComparer.Ordinal)
             .Select(candidate => candidate.Block)
             .FirstOrDefault();
 
-    private static Activity? Active(List<Activity>? blocks, DateTime at, TimeSpan idleGap) =>
-        blocks?
+    private static Activity? Active(IEnumerable<Activity> blocks, DateTime at, TimeSpan idleGap) =>
+        blocks
             .Where(candidate => candidate.Start <= at && at <= candidate.End + idleGap)
             .OrderBy(candidate => Distance(candidate, at))
             .ThenByDescending(candidate => candidate.Start)
+            .ThenBy(candidate => candidate.Id, StringComparer.Ordinal)
             .FirstOrDefault();
 
     private static Activity? OnBranch(List<Activity>? blocks, string? branch, DateTime at) =>
@@ -242,4 +340,8 @@ public static class AgentWork
     }
 
     public static string Describe(Activity activity) => string.Join("; ", Parts(activity));
+
+    /// <summary>A description with the pull requests and commits attached to the activity said after it.</summary>
+    public static string Extend(string description, Activity activity) =>
+        string.Join("; ", new[] { description }.Concat(PullRequests(activity)).Concat(Commits(activity)).Where(part => part.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase));
 }

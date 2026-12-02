@@ -1,3 +1,5 @@
+using System.Diagnostics;
+using System.Text.Json;
 using Aspire.Hosting;
 using Aspire.Hosting.ApplicationModel;
 using Aspire.Hosting.Testing;
@@ -11,8 +13,9 @@ namespace QuarterHour.EndToEndTests;
 
 /// <summary>
 /// Starts the real AppHost once per test session, with the app's data in a temporary directory: a starter workspace in
-/// South African time with the agent scanners off, so nothing on the machine running the tests leaks in. Also starts
-/// a headless Chromium for the browser tests.
+/// South African time with the agent scanners off, so nothing on the machine running the tests leaks in. The one
+/// exception is a made-up Claude Code session, git commit and entry in September 2026, which no other test looks at.
+/// Also starts a headless Chromium for the browser tests.
 /// </summary>
 public sealed class QuarterHourApp : IAsyncInitializer, IAsyncDisposable
 {
@@ -22,6 +25,15 @@ public sealed class QuarterHourApp : IAsyncInitializer, IAsyncDisposable
     private DistributedApplication? _app;
     private IPlaywright? _playwright;
     private IBrowser? _browser;
+
+    /// <summary>The day the seeded session, commit and entry are on (a Monday).</summary>
+    public static readonly DateOnly SeededDay = new(2026, 9, 14);
+
+    /// <summary>The subject of the seeded commit, as the timesheet words it.</summary>
+    public const string SeededCommitText = "Add export";
+
+    /// <summary>What the seeded entry says before any commit is attached to it.</summary>
+    public static readonly string[] SeededEntryTitles = ["Review the design", "Plan the release"];
 
     public Uri BaseAddress { get; private set; } = default!;
 
@@ -80,7 +92,70 @@ public sealed class QuarterHourApp : IAsyncInitializer, IAsyncDisposable
         }
 
         config.Agents.AgentsView.Enabled = false;
-        new WorkspaceStore(new DataDirectory(_dataDirectory)).SaveConfig(config);
+        WorkspaceStore store = new(new DataDirectory(_dataDirectory));
+        SeedAgentWork(config, store);
+        store.SaveConfig(config);
+    }
+
+    /// <summary>
+    /// One Claude Code session in a git repository, with a commit made during it (11:30 local time), and an entry of two
+    /// manual entries on the same day. The commit starts out described by the session, by time.
+    /// </summary>
+    private void SeedAgentWork(WorkspaceConfig config, WorkspaceStore store)
+    {
+        string repository = Path.Combine(_dataDirectory, "repositories", "e2e-portal");
+        Directory.CreateDirectory(repository);
+        string commitDate = "2026-09-14T09:30:00Z";
+        Git(repository, [], "init", "--quiet");
+        Git(repository, [], "config", "user.email", "e2e@example.com");
+        Git(repository, [], "config", "user.name", "E2E");
+        Git(repository, new() { ["GIT_AUTHOR_DATE"] = commitDate, ["GIT_COMMITTER_DATE"] = commitDate }, "commit", "--allow-empty", "--quiet", "-m", "feat: add export");
+
+        string sessions = Path.Combine(_dataDirectory, "sessions");
+        string projectDirectory = Path.Combine(sessions, "projects", "e2e-portal");
+        Directory.CreateDirectory(projectDirectory);
+        File.WriteAllLines(Path.Combine(projectDirectory, "e2e-session.jsonl"), new[] { "09:00", "09:10", "09:20", "09:35", "09:50" }
+            .Select((time, index) => JsonSerializer.Serialize(new Dictionary<string, object>
+            {
+                ["type"] = index % 2 == 0 ? "user" : "assistant",
+                ["timestamp"] = $"2026-09-14T{time}:00.000Z",
+                ["cwd"] = repository,
+                ["gitBranch"] = "main",
+            })));
+        AgentScannerSettings claude = config.Agents.Scanners.Single(scanner => scanner.Kind == AgentKind.ClaudeCode);
+        claude.Enabled = true;
+        claude.Paths = [sessions];
+
+        Journal journal = store.LoadJournal();
+        foreach ((string id, string description) in new[] { ("e2e-m1", SeededEntryTitles[0]), ("e2e-m2", SeededEntryTitles[1]) })
+        {
+            journal.ManualEntries.Add(new ManualEntry { Id = id, Date = SeededDay, Minutes = 30, CategoryId = DefaultWorkspace.ClientDevelopment, Description = description });
+            journal.Overrides[$"manual:{id}"] = new ActivityOverride { Entry = "e2e-entry" };
+        }
+
+        store.SaveJournal(journal);
+    }
+
+    private static void Git(string folder, Dictionary<string, string> environment, params string[] arguments)
+    {
+        ProcessStartInfo start = new("git") { WorkingDirectory = folder, RedirectStandardError = true, RedirectStandardOutput = true };
+        foreach (string argument in arguments)
+        {
+            start.ArgumentList.Add(argument);
+        }
+
+        foreach ((string name, string value) in environment)
+        {
+            start.Environment[name] = value;
+        }
+
+        using Process process = Process.Start(start) ?? throw new InvalidOperationException("git didn't start.");
+        string error = process.StandardError.ReadToEnd();
+        process.WaitForExit();
+        if (process.ExitCode != 0)
+        {
+            throw new InvalidOperationException($"git {string.Join(' ', arguments)} failed: {error}");
+        }
     }
 
     public async ValueTask DisposeAsync()

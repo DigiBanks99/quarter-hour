@@ -9,7 +9,7 @@ public enum CandidatePlace
     /// <summary>The block was working in the project when the candidate was made.</summary>
     ByTime,
 
-    /// <summary>The user moved it to the block.</summary>
+    /// <summary>The user attached it to a block, an entry or a manual entry.</summary>
     Moved,
 
     /// <summary>No block could take it: an orphan.</summary>
@@ -37,6 +37,15 @@ public sealed record Placement
 
     /// <summary>The manual entry made from it, when <see cref="Place"/> is <see cref="CandidatePlace.InEntry"/>.</summary>
     public string? EntryId { get; init; }
+
+    /// <summary>The entry (a grouped timesheet line) the user attached it to: its subject joins that line's description.</summary>
+    public string? AttachedEntryId { get; init; }
+
+    /// <summary>The manual entry the user attached it to: its subject joins that entry's description.</summary>
+    public string? AttachedManualEntryId { get; init; }
+
+    /// <summary>Whether it describes something other than a block of agent work: an entry or a manual entry.</summary>
+    public bool IsAttachedElsewhere => AttachedEntryId is not null || AttachedManualEntryId is not null;
 
     public string ProjectKey => Commit?.ProjectKey ?? PullRequest!.ProjectKey;
     public DateTimeOffset At => Commit?.AuthoredAt ?? PullRequest!.CreatedAt;

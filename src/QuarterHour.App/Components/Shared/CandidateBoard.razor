@@ -1,4 +1,4 @@
-@* The mapping board's "Commits & PRs → Sessions" view: drag a commit or pull request onto the block of agent work it describes. *@
+@* The mapping board's "Commits & PRs → Sessions" view: drag a commit or pull request onto the session, manual entry or entry of the period it describes. *@
 @implements IAsyncDisposable
 @inject WorkspaceService Workspace
 @inject IJSRuntime JS
@@ -137,6 +137,38 @@
                 </div>
             }
         }
+        @if (ManualEntries.Count > 0)
+        {
+            <div class="qh-target-group">Manual entries</div>
+            @foreach (ActivityResult manual in ManualEntries)
+            {
+                string target = ManualTarget(manual);
+                <div class="qh-target qh-target-manual" data-target="@target" title="@manual.Description">
+                    <span class="qh-port qh-port-target" data-target-port="@target"></span>
+                    <span class="qh-target-name">
+                        @Ui.Day(manual.Date) · @Short(manual.Activity.Title)
+                        <small class="qh-muted">Manual entry</small>
+                    </span>
+                    <span class="qh-target-count">@Visible.Count(placement => placement.AttachedManualEntryId == ManualEntryIdOf(manual))</span>
+                </div>
+            }
+        }
+        @if (EntryLines.Count > 0)
+        {
+            <div class="qh-target-group">Entries</div>
+            @foreach (TimesheetLine line in EntryLines)
+            {
+                string target = EntryTarget(line.EntryId!);
+                <div class="qh-target qh-target-entry" data-target="@target" title="@line.Description">
+                    <span class="qh-port qh-port-target" data-target-port="@target"></span>
+                    <span class="qh-target-name">
+                        @Ui.Day(line.Date) · @Short(line.Description)
+                        <small class="qh-muted">Entry</small>
+                    </span>
+                    <span class="qh-target-count">@Visible.Count(placement => placement.AttachedEntryId == line.EntryId)</span>
+                </div>
+            }
+        }
     </div>
 </div>
 
@@ -188,17 +220,18 @@
 
     private List<Placement> Placed => Visible.Where(candidate => !candidate.IsUnattributed).ToList();
 
-    /// <summary>The blocks any shown candidate could be moved to, oldest first.</summary>
-    private List<ActivityResult> Blocks
-    {
-        get
-        {
-            List<Placement> visible = Visible.Where(candidate => candidate.Place != CandidatePlace.InEntry).ToList();
-            return AgentBlocks
-                .Where(block => visible.Any(candidate => CanTake(block, candidate) || candidate.BlockId == block.Activity.Id))
-                .ToList();
-        }
-    }
+    /// <summary>Every session of the period: a candidate may be attached to any of them, oldest first.</summary>
+    private List<ActivityResult> Blocks => [.. AgentBlocks];
+
+    /// <summary>Every manual entry of the period.</summary>
+    private List<ActivityResult> ManualEntries => [.. Sheet.Activities
+        .Where(item => item.Activity.Source == ActivitySource.Manual && ManualEntryIdOf(item) is not null)
+        .DistinctBy(item => item.Activity.Id)
+        .OrderBy(item => item.Date)
+        .ThenBy(item => item.Start)];
+
+    /// <summary>Every entry (grouped timesheet line) of the period.</summary>
+    private List<TimesheetLine> EntryLines => [.. Sheet.Lines.Where(line => line.EntryId is not null).OrderBy(line => line.Date)];
 
     private IEnumerable<ActivityResult> AgentBlocks => Sheet.Activities
         .Where(item => item.Activity.Source == ActivitySource.Agent)
@@ -229,13 +262,12 @@
             _board = await _module.InvokeAsync<IJSObjectReference>("create", _boardElement, _overlayElement, _self);
         }
 
-        List<ActivityResult> blocks = Blocks;
         List<object> links = Placed
-            .Where(placement => placement.BlockId is not null || placement.Place == CandidatePlace.NotRelevant)
+            .Where(placement => TargetOf(placement) is not null)
             .Select(placement => (object)new
             {
                 source = placement.Key,
-                target = placement.BlockId ?? DirectMappings.NotRelevantTarget,
+                target = TargetOf(placement)!,
                 kind = placement.Place switch
                 {
                     CandidatePlace.NotRelevant => "ignore",
@@ -251,12 +283,8 @@
                 title = PlaceText(placement),
             })
             .ToList();
-        Dictionary<string, string[]> allowed = Visible
-            .Where(candidate => candidate.Place != CandidatePlace.InEntry)
-            .ToDictionary(
-                candidate => candidate.Key,
-                candidate => blocks.Where(block => CanTake(block, candidate)).Select(block => block.Activity.Id).Append(DirectMappings.NotRelevantTarget).ToArray());
-        await _board.InvokeVoidAsync("setLinks", links, _selected, allowed);
+        // Moves are free within the period, so the board restricts nothing; OnLink checks the target still exists.
+        await _board.InvokeVoidAsync("setLinks", links, _selected, null);
     }
 
     [JSInvokable]
@@ -283,17 +311,52 @@
             return Task.CompletedTask;
         }
 
-        ActivityResult? block = AgentBlocks.FirstOrDefault(item => item.Activity.Id == target);
-        if (block is null || !CanTake(block, candidate))
+        if (target.StartsWith(ManualPrefix, StringComparison.Ordinal))
         {
-            Snackbar.Add("A commit or pull request can only describe a session in its own project, on its day or the day either side.", Severity.Warning);
+            string manualId = target[ManualPrefix.Length..];
+            ActivityResult? manual = ManualEntries.FirstOrDefault(item => ManualEntryIdOf(item) == manualId);
+            if (manual is null)
+            {
+                return Gone();
+            }
+
+            Workspace.UpdateJournal(journal => journal.Candidates[candidate.Key] = new CandidateOverride { ManualEntryId = manualId });
+            _checked.Remove(candidate.Key);
+            Snackbar.Add($"{candidate.Text} → manual entry on {Ui.Day(manual.Date)}: {Short(manual.Activity.Title)}", Severity.Success);
             return Task.CompletedTask;
+        }
+
+        if (target.StartsWith(EntryPrefix, StringComparison.Ordinal))
+        {
+            string entryId = target[EntryPrefix.Length..];
+            TimesheetLine? line = EntryLines.FirstOrDefault(item => item.EntryId == entryId);
+            if (line is null)
+            {
+                return Gone();
+            }
+
+            Workspace.UpdateJournal(journal => journal.Candidates[candidate.Key] = new CandidateOverride { EntryId = entryId });
+            _checked.Remove(candidate.Key);
+            Snackbar.Add($"{candidate.Text} → entry on {Ui.Day(line.Date)}: {Short(line.Description)}", Severity.Success);
+            return Task.CompletedTask;
+        }
+
+        ActivityResult? block = AgentBlocks.FirstOrDefault(item => item.Activity.Id == target);
+        if (block is null)
+        {
+            return Gone();
         }
 
         Workspace.UpdateJournal(journal => journal.Candidates[candidate.Key] = new CandidateOverride { BlockId = block.Activity.Id });
         _checked.Remove(candidate.Key);
         Snackbar.Add($"{candidate.Text} → {Ui.Day(block.Date)} {Ui.Time(block.Activity.Start)} “{block.Activity.SessionTitle ?? block.Activity.Title}”", Severity.Success);
         return Task.CompletedTask;
+
+        Task Gone()
+        {
+            Snackbar.Add("That session or entry is no longer in this period.", Severity.Warning);
+            return Task.CompletedTask;
+        }
     }
 
     [JSInvokable]
@@ -304,8 +367,28 @@
         return Task.CompletedTask;
     }
 
-    private bool CanTake(ActivityResult block, Placement candidate) =>
-        CandidateAttribution.CanTake(block.Activity, candidate.ProjectKey, candidate.At, TimeZone, FriendlyNames);
+    private const string ManualPrefix = "manual:";
+    private const string EntryPrefix = "entry:";
+
+    private static string? ManualEntryIdOf(ActivityResult item) =>
+        item.Activity.Id.StartsWith(ManualPrefix, StringComparison.Ordinal) ? item.Activity.Id[ManualPrefix.Length..] : null;
+
+    private static string ManualTarget(ActivityResult item) => ManualPrefix + ManualEntryIdOf(item);
+
+    private static string EntryTarget(string entryId) => EntryPrefix + entryId;
+
+    /// <summary>The board target a candidate describes, or null when it describes none (unattributed, or made into an entry).</summary>
+    private static string? TargetOf(Placement placement) =>
+        placement.BlockId
+        ?? (placement.AttachedManualEntryId is { } manualId ? ManualPrefix + manualId : null)
+        ?? (placement.AttachedEntryId is { } entryId ? EntryPrefix + entryId : null)
+        ?? (placement.Place == CandidatePlace.NotRelevant ? DirectMappings.NotRelevantTarget : null);
+
+    private static string Short(string text)
+    {
+        string line = text.Split('\n')[0];
+        return line.Length <= 60 ? line : line[..59] + "…";
+    }
 
     private void SetDay(string day)
     {
@@ -373,6 +456,16 @@
         if (candidate.EntryId is { } entryId && Workspace.Journal.ManualEntries.FirstOrDefault(entry => entry.Id == entryId) is { } manual)
         {
             return $"In the manual entry on {Ui.Day(manual.Date)}: {manual.Description}";
+        }
+
+        if (candidate.AttachedManualEntryId is { } attachedManualId && Workspace.Journal.ManualEntries.FirstOrDefault(entry => entry.Id == attachedManualId) is { } attachedManual)
+        {
+            return $"→ the manual entry on {Ui.Day(attachedManual.Date)}: {Short(attachedManual.Description)} ({how.ToLowerInvariant()})";
+        }
+
+        if (candidate.AttachedEntryId is { } attachedEntryId && EntryLines.FirstOrDefault(line => line.EntryId == attachedEntryId) is { } attachedLine)
+        {
+            return $"→ the entry on {Ui.Day(attachedLine.Date)}: {Short(attachedLine.Description)} ({how.ToLowerInvariant()})";
         }
 
         return how;
