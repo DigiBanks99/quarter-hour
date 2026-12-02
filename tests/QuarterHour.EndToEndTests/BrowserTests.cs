@@ -440,6 +440,7 @@ public sealed class BrowserTests(QuarterHourApp app)
 
         // The merge was written to the journal, so a fresh circuit finds the same.
         IPage again = await OpenDayAsync($"{QuarterHourApp.SeededSplitDay:yyyy-MM-dd}", 10);
+        await Assertions.Expect(again.Locator(".qh-entry-row")).ToHaveCountAsync(1);
         int entryRowsAgain = await again.Locator(".qh-entry-row").CountAsync();
         int rowsOutsideAgain = await again.Locator(".qh-activities tbody tr:not(.qh-entry-row)").CountAsync();
         await again.GetByRole(AriaRole.Tab, new PageGetByRoleOptions { NameRegex = new System.Text.RegularExpressions.Regex("Timesheet lines") }).ClickAsync();
