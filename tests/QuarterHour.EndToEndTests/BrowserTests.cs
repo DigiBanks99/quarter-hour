@@ -168,7 +168,7 @@ public sealed class BrowserTests(QuarterHourApp app)
         await page.GotoAsync("/settings");
         await page.WaitForInteractiveAsync();
         await page.ShowPeriodAsync(2026, 11);
-        await page.GotoAsync("/day/2026-11-09");
+        await page.GotoAsync("/day/2026-11-08");
         await page.WaitForInteractiveAsync();
 
         foreach (string title in new[] { "Wire up search", "Fix filters", "Write the docs" })
@@ -205,6 +205,6 @@ public sealed class BrowserTests(QuarterHourApp app)
 
         void ItShouldSayExactlyTheOverride() => text.ShouldBe("Search and docs for the portal");
 
-        void ItShouldStillCountTheUntickedTime() => hours.ShouldBe("3");
+        void ItShouldStillCountTheUntickedTime() => hours.ShouldBe("3.00");
     }
 }
