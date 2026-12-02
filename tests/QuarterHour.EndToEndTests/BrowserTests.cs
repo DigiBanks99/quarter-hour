@@ -7,6 +7,9 @@ namespace QuarterHour.EndToEndTests;
 [ClassDataSource<QuarterHourApp>(Shared = SharedType.PerTestSession)]
 public sealed class BrowserTests(QuarterHourApp app)
 {
+    /// <summary>Tests that read or change the seeded three-block session's day run one at a time.</summary>
+    private const string SessionDay = "seeded session day";
+
     [Test]
     [Arguments("Overview", "Overview · QuarterHour")]
     [Arguments("Mapping", "Mapping · QuarterHour")]
@@ -319,6 +322,7 @@ public sealed class BrowserTests(QuarterHourApp app)
     }
 
     [Test]
+    [NotInParallel(SessionDay)]
     public async Task AThreeBlockSessionShowsAsOneRowWithItsTimeAddedUp()
     {
         IPage page = await OpenDayAsync($"{QuarterHourApp.SeededSessionDay:yyyy-MM-dd}", 10);
@@ -380,6 +384,7 @@ public sealed class BrowserTests(QuarterHourApp app)
     }
 
     [Test]
+    [NotInParallel(SessionDay)]
     public async Task TheDialogOfASessionRowListsItsBlocksAndSharesTheMinutesAcrossThem()
     {
         IPage page = await OpenDayAsync($"{QuarterHourApp.SeededSessionDay:yyyy-MM-dd}", 10);
@@ -403,6 +408,12 @@ public sealed class BrowserTests(QuarterHourApp app)
         int lineCount = await lines.Filter(new LocatorFilterOptions { Has = page.Locator(".qh-col-hours input") }).CountAsync();
         string categoryAfter = await lines.First.Locator(".qh-line-category").InnerTextAsync();
         string hours = await lines.First.Locator(".qh-col-hours input").InputValueAsync();
+
+        // Put the day back as the next test expects to find it.
+        await ShowActivitiesAsync(page);
+        await row.GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Edit this activity" }).ClickAsync();
+        await dialog.GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Reset" }).ClickAsync();
+        await Assertions.Expect(dialog).ToHaveCountAsync(0);
 
         await page.Context.CloseAsync();
 
@@ -468,6 +479,97 @@ public sealed class BrowserTests(QuarterHourApp app)
             lineCount.ShouldBe(1, linesText);
             hours.ShouldBe("1.75");
         }
+    }
+
+    [Test]
+    public async Task ASessionThatCommittedElsewhereShowsWhatItCountsAsAndTheChoiceIsChangedAndCleared()
+    {
+        IPage page = await OpenDayAsync($"{QuarterHourApp.SeededAwayDay:yyyy-MM-dd}", 10);
+        ILocator rows = page.Locator(".qh-activities tbody tr");
+        ILocator labelled = page.Locator("[data-counted-as]");
+        ILocator dialog = page.Locator(".mud-dialog");
+        await Assertions.Expect(rows).ToHaveCountAsync(2);
+        await Assertions.Expect(labelled).ToHaveCountAsync(1);
+        string initial = await labelled.InnerTextAsync();
+        string otherRow = await rows.Filter(new LocatorFilterOptions { HasNot = labelled }).InnerTextAsync();
+
+        await rows.Filter(new LocatorFilterOptions { Has = labelled }).GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Edit this activity" }).ClickAsync();
+        await Assertions.Expect(dialog).ToBeVisibleAsync();
+        string offered = await dialog.GetByLabel("Counted as").InputValueAsync();
+        await ChooseCountedAsAsync(page, dialog, "e2e-home");
+        await Assertions.Expect(labelled).ToHaveCountAsync(0);
+        string afterChoosing = string.Join("\n", await rows.AllInnerTextsAsync());
+
+        await rows.Filter(new LocatorFilterOptions { HasText = "e2e-home" }).GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Edit this activity" }).ClickAsync();
+        await Assertions.Expect(dialog).ToBeVisibleAsync();
+        string kept = await dialog.GetByLabel("Counted as").InputValueAsync();
+        await ChooseCountedAsAsync(page, dialog, "Automatic");
+        await Assertions.Expect(labelled).ToHaveCountAsync(1);
+        string afterClearing = await labelled.InnerTextAsync();
+        bool crashed = await page.Locator("#blazor-error-ui").IsVisibleAsync();
+
+        await page.Context.CloseAsync();
+
+        ItShouldSayWhereItRanAndWhatItCountsAs();
+        ItShouldNotLabelASessionThatCountsAsWhereItRan();
+        ItShouldStartOnAutomatic();
+        ItShouldDropTheLabelWhenTheSessionIsCountedWhereItRan();
+        ItShouldKeepTheChoiceWhenTheDialogIsOpenedAgain();
+        ItShouldBringTheLabelBackWhenCleared();
+        ItShouldNotCrash();
+
+        void ItShouldSayWhereItRanAndWhatItCountsAs() => initial.ShouldBe("ran in e2e-home · counted as e2e-client");
+
+        void ItShouldNotLabelASessionThatCountsAsWhereItRan()
+        {
+            otherRow.ShouldNotContain("counted as");
+            otherRow.ShouldNotContain("ran in");
+        }
+
+        void ItShouldStartOnAutomatic() => offered.ShouldBe("Automatic");
+
+        void ItShouldDropTheLabelWhenTheSessionIsCountedWhereItRan() => afterChoosing.ShouldNotContain("counted as");
+
+        void ItShouldKeepTheChoiceWhenTheDialogIsOpenedAgain() => kept.ShouldBe("e2e-home");
+
+        void ItShouldBringTheLabelBackWhenCleared() => afterClearing.ShouldBe("ran in e2e-home · counted as e2e-client");
+
+        void ItShouldNotCrash() => crashed.ShouldBeFalse();
+    }
+
+    [Test]
+    public async Task ASessionThatCommittedNowhereShowsNoLabelAndStillOffersTheChoice()
+    {
+        IPage page = await OpenDayAsync($"{QuarterHourApp.SeededAwayDay:yyyy-MM-dd}", 10);
+        ILocator row = page.Locator(".qh-activities tbody tr").Filter(new LocatorFilterOptions { HasText = "e2e-client" }).Filter(new LocatorFilterOptions { HasNotText = "e2e-home" });
+        await Assertions.Expect(row).ToHaveCountAsync(1);
+        string text = await row.InnerTextAsync();
+        int labels = await row.Locator("[data-counted-as]").CountAsync();
+        await row.GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Edit this activity" }).ClickAsync();
+        ILocator dialog = page.Locator(".mud-dialog");
+        await Assertions.Expect(dialog).ToBeVisibleAsync();
+        string offered = await dialog.GetByLabel("Counted as").InputValueAsync();
+
+        await page.Context.CloseAsync();
+
+        ItShouldShowNoLabel();
+        ItShouldStartOnAutomatic();
+
+        void ItShouldShowNoLabel()
+        {
+            text.ShouldNotContain("counted as");
+            labels.ShouldBe(0);
+        }
+
+        void ItShouldStartOnAutomatic() => offered.ShouldBe("Automatic");
+    }
+
+    private static async Task ChooseCountedAsAsync(IPage page, ILocator dialog, string option)
+    {
+        await dialog.GetByLabel("Counted as").ClickAsync();
+        await page.GetByRole(AriaRole.Option, new PageGetByRoleOptions { Name = option, Exact = true }).ClickAsync();
+        await dialog.GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Save" }).ClickAsync();
+        await Assertions.Expect(dialog).ToHaveCountAsync(0);
     }
 
     private async Task<IPage> OpenDayAsync(string day, int month = 11)
