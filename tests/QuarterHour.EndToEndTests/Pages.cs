@@ -44,6 +44,26 @@ internal static class Pages
         await page.Locator(".mud-navmenu").GetByRole(AriaRole.Link, new LocatorGetByRoleOptions { NameRegex = new Regex($@"^{Regex.Escape(linkText)}(\s+\d+)?$") }).ClickAsync();
     }
 
+    /// <summary>Adds a one-hour manual entry to the day on show, with the category and description given.</summary>
+    public static async Task AddManualEntryAsync(this IPage page, string category, string description)
+    {
+        ILocator form = page.Locator(".qh-manual");
+        await form.GetByLabel("Category").ClickAsync();
+        await page.GetByRole(AriaRole.Option, new PageGetByRoleOptions { Name = category }).First.ClickAsync();
+        await form.GetByLabel("Hours").FillAsync("1");
+        await form.GetByLabel("Description").FillAsync(description);
+        await form.GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Add" }).ClickAsync();
+        await Assertions.Expect(page.Locator(".qh-activities")).ToContainTextAsync(description);
+    }
+
+    /// <summary>Groups an activity with another (or with an entry) from its "Group with…" menu.</summary>
+    public static async Task GroupWithAsync(this IPage page, string activity, string target)
+    {
+        ILocator row = page.Locator(".qh-activities tbody tr").Filter(new LocatorFilterOptions { HasText = activity }).First;
+        await row.GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Group with…" }).ClickAsync();
+        await page.GetByRole(AriaRole.Menuitem).Filter(new LocatorFilterOptions { HasText = target }).First.ClickAsync();
+    }
+
     /// <summary>The repository's samples folder, found by walking up from the test binaries to the solution.</summary>
     public static string Sample(string fileName)
     {

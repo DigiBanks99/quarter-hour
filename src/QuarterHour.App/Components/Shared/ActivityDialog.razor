@@ -92,11 +92,7 @@
 
     private void Reset()
     {
-        Workspace.UpdateJournal(journal =>
-        {
-            journal.Overrides.Remove(Item.PieceId);
-            journal.Overrides.Remove(Item.Activity.Id);
-        });
+        Workspace.UpdateJournal(journal => Entries.ResetActivity(journal, Item));
         Dialog.Close(DialogResult.Ok(true));
     }
 }
