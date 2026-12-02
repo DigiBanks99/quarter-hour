@@ -168,7 +168,7 @@ public sealed class BrowserTests(QuarterHourApp app)
         await page.GotoAsync("/settings");
         await page.WaitForInteractiveAsync();
         await page.ShowPeriodAsync(2026, 11);
-        await page.GotoAsync("/day/2026-11-10");
+        await page.GotoAsync("/day/2026-11-09");
         await page.WaitForInteractiveAsync();
 
         foreach (string title in new[] { "Wire up search", "Fix filters", "Write the docs" })
@@ -196,7 +196,7 @@ public sealed class BrowserTests(QuarterHourApp app)
         ILocator line = page.Locator(".qh-line-entry-description");
         await Assertions.Expect(line).ToHaveTextAsync(new System.Text.RegularExpressions.Regex(@"^\s*Search and docs for the portal\s*$"));
         string text = (await line.InnerTextAsync()).Trim();
-        string hours = await page.Locator(".qh-lines .qh-col-hours input").InputValueAsync();
+        string hours = await page.Locator(".qh-lines tbody tr").Filter(new LocatorFilterOptions { Has = line }).Locator(".qh-col-hours input").InputValueAsync();
 
         await page.Context.CloseAsync();
 
