@@ -107,6 +107,23 @@ public static class Entries
         }
     }
 
+    /// <summary>
+    /// Clears what the activity dialog edits (exclusion, category, location, description and minutes) from an
+    /// activity's override. The entry it was grouped into is kept; the override goes only when nothing is left.
+    /// </summary>
+    public static void ResetActivity(Journal journal, ActivityResult item)
+    {
+        ActivityOverride? current = journal.Overrides.GetValueOrDefault(item.PieceId) ?? journal.Overrides.GetValueOrDefault(item.Activity.Id);
+        journal.Overrides.Remove(item.Activity.Id);
+        journal.Overrides.Remove(item.PieceId);
+        if (current?.Entry is not { } entry)
+        {
+            return;
+        }
+
+        journal.Overrides[item.PieceId] = new ActivityOverride { Entry = entry };
+    }
+
     /// <summary>Puts every activity of an entry back on its usual line and forgets how the entry was described.</summary>
     public static void BreakUp(Journal journal, string entry, IEnumerable<ActivityResult> activities)
     {

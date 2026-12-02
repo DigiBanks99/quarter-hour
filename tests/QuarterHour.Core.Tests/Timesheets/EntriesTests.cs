@@ -439,6 +439,78 @@ public sealed class EntriesTests
         void ItShouldForgetTheEntrysDescription() => _journal.Entries.ShouldBeEmpty();
     }
 
+    [Test]
+    public void AnActivityInAnEntryWithACategoryOverrideIsReset()
+    {
+        Activity search = TestData.AgentBlock("s1", "portal", At(9), 40, title: "Wire up search");
+        Activity filters = TestData.AgentBlock("s2", "portal", At(11), 20, title: "Fix filters");
+        Group("e1", search.Id, filters.Id);
+        _journal.Overrides[search.Id] = new ActivityOverride { Entry = "e1", CategoryId = DefaultWorkspace.ClientDevelopment, Description = "Mine", Minutes = 30 };
+        PeriodTimesheet sheet = Build(search, filters);
+
+        Entries.ResetActivity(_journal, Item(sheet, search.Id));
+        PeriodTimesheet after = Build(search, filters);
+
+        ItShouldKeepNoOtherOverride();
+        ItShouldStayInTheEntry();
+
+        void ItShouldKeepNoOtherOverride() => _journal.Overrides[search.Id].ShouldSatisfyAllConditions(
+            change => change.CategoryId.ShouldBeNull(),
+            change => change.Description.ShouldBeNull(),
+            change => change.Minutes.ShouldBeNull());
+
+        void ItShouldStayInTheEntry() => after.Lines.Single().ShouldSatisfyAllConditions(
+            line => line.EntryId.ShouldBe("e1"),
+            line => line.PieceIds.ShouldBe([search.Id, filters.Id], ignoreOrder: true));
+    }
+
+    [Test]
+    public void AnActivityOutsideAnEntryIsReset()
+    {
+        Activity search = TestData.AgentBlock("s1", "portal", At(9), 40, title: "Wire up search");
+        _journal.Overrides[search.Id] = new ActivityOverride { Description = "Mine" };
+        PeriodTimesheet sheet = Build(search);
+
+        Entries.ResetActivity(_journal, Item(sheet, search.Id));
+
+        ItShouldRemoveTheOverride();
+
+        void ItShouldRemoveTheOverride() => _journal.Overrides.ShouldBeEmpty();
+    }
+
+    [Test]
+    public void AnEntrysDescriptionIsOverriddenWithATitleUnticked()
+    {
+        Activity search = TestData.AgentBlock("s1", "portal", At(9), 40, title: "Wire up search");
+        Activity filters = TestData.AgentBlock("s2", "portal", At(10), 20, title: "Fix filters");
+        Activity docs = TestData.AgentBlock("s3", "portal", At(11), 30, title: "Write the docs");
+        Group("e1", search.Id, filters.Id, docs.Id);
+
+        Entries.Describe(_journal, "e1", ["portal: Fix filters"], "Search and docs for the portal");
+        TimesheetLine entry = Build(search, filters, docs).Lines.Single();
+
+        ItShouldSayExactlyTheOverride();
+        ItShouldStillCountTheUntickedTime();
+
+        void ItShouldSayExactlyTheOverride() => entry.Description.ShouldBe("Search and docs for the portal");
+
+        void ItShouldStillCountTheUntickedTime() => entry.Minutes.ShouldBe(90);
+    }
+
+    [Test]
+    public void AnEntryIsSavedWithoutChangingItsText()
+    {
+        Activity search = TestData.AgentBlock("s1", "portal", At(9), 40, title: "Wire up search");
+        Activity filters = TestData.AgentBlock("s2", "portal", At(11), 20, title: "Fix filters");
+        Group("e1", search.Id, filters.Id);
+
+        Entries.Describe(_journal, "e1", [], null);
+
+        ItShouldStoreNoOverride();
+
+        void ItShouldStoreNoOverride() => _journal.Entries.ShouldBeEmpty();
+    }
+
     private static Commit Commit(string sha, string subject) =>
         new() { Sha = sha, Subject = subject, AuthoredAt = new DateTimeOffset(At(9), TimeSpan.Zero), ProjectKey = "portal" };
 

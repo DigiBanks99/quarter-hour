@@ -160,4 +160,51 @@ public sealed class BrowserTests(QuarterHourApp app)
 
         void ItShouldGoBackToTheWholeMonth() => wholeMonth.ShouldNotContain("(03–14)");
     }
+
+    [Test]
+    public async Task AnEntrysDescriptionIsOverriddenWithATitleUnticked()
+    {
+        IPage page = await app.OpenPageAsync();
+        await page.GotoAsync("/settings");
+        await page.WaitForInteractiveAsync();
+        await page.ShowPeriodAsync(2026, 11);
+        await page.GotoAsync("/day/2026-11-10");
+        await page.WaitForInteractiveAsync();
+
+        foreach (string title in new[] { "Wire up search", "Fix filters", "Write the docs" })
+        {
+            await page.AddManualEntryAsync("Development", title);
+        }
+
+        ILocator rows = page.Locator(".qh-activities tbody tr");
+        await Assertions.Expect(rows).ToHaveCountAsync(3);
+        await page.GroupWithAsync("Fix filters", "Wire up search");
+        await page.GroupWithAsync("Write the docs", "Entry:");
+        ILocator entryRow = page.Locator(".qh-entry-row");
+        await Assertions.Expect(entryRow).ToHaveCountAsync(1);
+        await Assertions.Expect(entryRow).ToContainTextAsync("Entry of 3 activities");
+
+        await page.GetByRole(AriaRole.Tab, new PageGetByRoleOptions { NameRegex = new System.Text.RegularExpressions.Regex("Timesheet lines") }).ClickAsync();
+        await page.GetByRole(AriaRole.Button, new PageGetByRoleOptions { Name = "Edit the entry's description" }).ClickAsync();
+        ILocator dialog = page.GetByRole(AriaRole.Dialog);
+        await dialog.GetByLabel("Keep Fix filters", new LocatorGetByLabelOptions { Exact = false }).UncheckAsync();
+        await dialog.GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Override description" }).ClickAsync();
+        await dialog.GetByLabel("Override description").FillAsync("Search and docs for the portal");
+        await dialog.GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Save", Exact = true }).ClickAsync();
+        await Assertions.Expect(dialog).ToHaveCountAsync(0);
+
+        ILocator line = page.Locator(".qh-line-entry-description");
+        await Assertions.Expect(line).ToHaveTextAsync(new System.Text.RegularExpressions.Regex(@"^\s*Search and docs for the portal\s*$"));
+        string text = (await line.InnerTextAsync()).Trim();
+        string hours = await page.Locator(".qh-lines .qh-col-hours input").InputValueAsync();
+
+        await page.Context.CloseAsync();
+
+        ItShouldSayExactlyTheOverride();
+        ItShouldStillCountTheUntickedTime();
+
+        void ItShouldSayExactlyTheOverride() => text.ShouldBe("Search and docs for the portal");
+
+        void ItShouldStillCountTheUntickedTime() => hours.ShouldBe("3");
+    }
 }
