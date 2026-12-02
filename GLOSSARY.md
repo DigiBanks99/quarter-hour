@@ -38,6 +38,10 @@ _Avoid_: Assignment (reserved for attribution), classification
 The repository (or folder) an agent session worked in, as identified by its repository name.
 _Avoid_: Repo (when meaning the timesheet concept), workspace
 
+**Counted as**:
+The project an agent session's time goes to. A session whose attributed commits and pull requests all belong to one project other than the one it ran in counts as that project; any other session counts as the project it ran in. The user can choose a project for a session (on every day it spans) or go back to the automatic rule. The counted-as project decides the session's line, mapping and category; the project it ran in is kept for display, as "ran in X · counted as Y".
+_Avoid_: Reassigned, moved (reserved for candidates)
+
 **Friendly name**:
 The name the user gives a project for timesheets, such as "Concierge" for `concierge-api`. Several projects may share one friendly name.
 _Avoid_: Alias, display name, nickname

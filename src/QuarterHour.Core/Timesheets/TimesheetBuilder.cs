@@ -31,6 +31,7 @@ public sealed class TimesheetBuilder
         IReadOnlyList<Placement>? candidates = null)
     {
         IReadOnlyDictionary<string, string> friendlyNames = config.FriendlyProjectNames();
+        sourceActivities = CountedAs.Apply(sourceActivities, friendlyNames, journal.CountedAs);
         List<Placement> attached = [.. (candidates ?? []).Where(candidate => candidate.IsAttachedElsewhere)];
         WorkCalendar workCalendar = new(config.Targets);
         RuleEngine rules = new(config.Rules);

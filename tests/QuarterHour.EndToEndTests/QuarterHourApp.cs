@@ -35,6 +35,12 @@ public sealed class QuarterHourApp : IAsyncInitializer, IAsyncDisposable
     /// <summary>The Wednesday after it, with one session of two blocks, the first already in an entry with two manual entries.</summary>
     public static readonly DateOnly SeededSplitDay = new(2026, 10, 14);
 
+    /// <summary>
+    /// The Thursday after that, with a session that ran in "e2e-home" but whose only commit, attached to it by hand, is in
+    /// "e2e-client", where another session of the day ran and made no commit.
+    /// </summary>
+    public static readonly DateOnly SeededAwayDay = new(2026, 10, 15);
+
     /// <summary>The subject of the seeded commit, as the timesheet words it.</summary>
     public const string SeededCommitText = "Add export";
 
@@ -132,6 +138,7 @@ public sealed class QuarterHourApp : IAsyncInitializer, IAsyncDisposable
             "2026-10-13T07:00", "2026-10-13T07:05", "2026-10-13T09:00", "2026-10-13T09:05", "2026-10-13T12:00", "2026-10-13T12:05");
         WriteSession(projectDirectory, "e2e-split", Path.Combine(_dataDirectory, "repositories", "e2e-search"),
             "2026-10-14T07:00", "2026-10-14T07:10", "2026-10-14T09:00", "2026-10-14T09:10", "2026-10-14T09:20");
+        SeedAwaySession(projectDirectory);
         AgentScannerSettings claude = config.Agents.Scanners.Single(scanner => scanner.Kind == AgentKind.ClaudeCode);
         claude.Enabled = true;
         claude.Paths = [sessions];
@@ -151,8 +158,33 @@ public sealed class QuarterHourApp : IAsyncInitializer, IAsyncDisposable
 
         // Only the morning block of the split session is in the entry; the day's page merges the rest in.
         journal.Overrides["agent:claude-code:e2e-split:20261014T090000"] = new ActivityOverride { Entry = "e2e-split-entry" };
+        SeedAwayChoice(journal);
         store.SaveJournal(journal);
     }
+
+    private string? _awayCommit;
+
+    /// <summary>
+    /// A session in a folder that isn't a repository ("e2e-home", 09:00 local), a second one in the "e2e-client" repository
+    /// (14:00 local), and a commit in that repository made at 10:00 local.
+    /// </summary>
+    private void SeedAwaySession(string projectDirectory)
+    {
+        string client = Path.Combine(_dataDirectory, "repositories", "e2e-client");
+        Directory.CreateDirectory(client);
+        string commitDate = "2026-10-15T08:00:00Z";
+        Git(client, [], "init", "--quiet");
+        Git(client, [], "config", "user.email", "e2e@example.com");
+        Git(client, [], "config", "user.name", "E2E");
+        Git(client, new() { ["GIT_AUTHOR_DATE"] = commitDate, ["GIT_COMMITTER_DATE"] = commitDate }, "commit", "--allow-empty", "--quiet", "-m", "feat: ship away");
+        _awayCommit = GitOutput(client, "rev-parse", "HEAD");
+        WriteSession(projectDirectory, "e2e-away", Path.Combine(_dataDirectory, "repositories", "e2e-home"), "2026-10-15T07:00", "2026-10-15T07:05");
+        WriteSession(projectDirectory, "e2e-client-session", client, "2026-10-15T12:00", "2026-10-15T12:05");
+    }
+
+    /// <summary>Attaches the away session's only commit to its block, which is what makes it count as "e2e-client".</summary>
+    private void SeedAwayChoice(Journal journal) =>
+        journal.Candidates[$"commit:{_awayCommit}"] = new CandidateOverride { BlockId = "agent:claude-code:e2e-away:20261015T090000" };
 
     /// <summary>A Claude Code session made of messages at the given UTC times, in a folder that isn't a git repository.</summary>
     private static void WriteSession(string projectDirectory, string sessionId, string folder, params string[] times)
@@ -188,6 +220,20 @@ public sealed class QuarterHourApp : IAsyncInitializer, IAsyncDisposable
         {
             throw new InvalidOperationException($"git {string.Join(' ', arguments)} failed: {error}");
         }
+    }
+
+    private static string GitOutput(string folder, params string[] arguments)
+    {
+        ProcessStartInfo start = new("git") { WorkingDirectory = folder, RedirectStandardError = true, RedirectStandardOutput = true };
+        foreach (string argument in arguments)
+        {
+            start.ArgumentList.Add(argument);
+        }
+
+        using Process process = Process.Start(start) ?? throw new InvalidOperationException("git didn't start.");
+        string output = process.StandardOutput.ReadToEnd();
+        process.WaitForExit();
+        return output.Trim().ToLowerInvariant();
     }
 
     public async ValueTask DisposeAsync()

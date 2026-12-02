@@ -22,6 +22,12 @@ public sealed class Journal
     /// <summary>How each entry (<see cref="ActivityOverride.Entry"/>) is described, keyed by entry id.</summary>
     public Dictionary<string, EntryOverride> Entries { get; set; } = [];
 
+    /// <summary>
+    /// The project an agent session counts as, instead of what the automatic rule decides: a project key, keyed by
+    /// session ID. It applies on every day the session spans; removing the entry brings the automatic rule back.
+    /// </summary>
+    public Dictionary<string, string> CountedAs { get; set; } = [];
+
     public static string DayKey(DateOnly date) => date.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
 
     public DayOverride? FindDay(DateOnly date) => Days.GetValueOrDefault(DayKey(date));
@@ -34,6 +40,7 @@ public sealed class Journal
         Lines ??= [];
         Candidates ??= [];
         Entries ??= [];
+        CountedAs ??= [];
         foreach (ManualEntry entry in ManualEntries)
         {
             entry.Candidates ??= [];

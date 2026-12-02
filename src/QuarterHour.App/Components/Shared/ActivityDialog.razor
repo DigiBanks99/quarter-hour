@@ -35,6 +35,19 @@
             <MudSwitch T="bool" @bind-Value="_excluded" Color="Color.Error" Label="Leave this out of the timesheet" />
             @if (!_excluded)
             {
+                @if (Item.Activity.Source == ActivitySource.Agent && Item.Activity.SessionId is { Length: > 0 })
+                {
+                    <MudSelect T="string" Value="@(_countedAs ?? AutomaticProject)" ValueChanged="value => _countedAs = value == AutomaticProject ? null : value"
+                               Label="Counted as" Dense="true" Margin="Margin.Dense" Variant="Variant.Outlined" Clearable="false" FullWidth="true"
+                               AnchorOrigin="Origin.BottomLeft" ToStringFunc="ProjectLabel" data-counted-as-select
+                               HelperText="@(Item.Activity.RanInLabel is { } ranIn ? $"Ran in {ranIn}. Applies to every day of this session." : "The project this session's time goes to. Applies to every day of this session.")">
+                        <MudSelectItem T="string" Value="@AutomaticProject"><span class="qh-muted">Automatic</span></MudSelectItem>
+                        @foreach ((string key, string label) in Projects)
+                        {
+                            <MudSelectItem T="string" Value="@key">@label</MudSelectItem>
+                        }
+                    </MudSelect>
+                }
                 <CategorySelect @bind-Value="_categoryId" Label="Category" NullText="@AutomaticCategory" />
                 <LocationSelect @bind-Value="_location" Label="Location" NullText="@($"Automatic ({Item.Location.Name}, {Ui.OriginLabel(Item.Location.Origin)})")" />
                 <MudTextField T="string" @bind-Value="_description" Label="Description" Placeholder="@Item.Description" Variant="Variant.Outlined" Margin="Margin.Dense" Clearable="true" />
@@ -70,13 +83,23 @@
     /// <summary>Every block of the item's session that day, when it has several: what is saved here is saved on each.</summary>
     [Parameter] public IReadOnlyList<ActivityResult> Blocks { get; set; } = [];
 
+    /// <summary>The projects of the period a session can count as.</summary>
+    [Parameter] public IReadOnlyList<(string Key, string Label)> Projects { get; set; } = [];
+
+    /// <summary>Stands in for "no choice" inside the select, which can't hold null items reliably.</summary>
+    private const string AutomaticProject = "__automatic__";
+
     private SessionRow _row = default!;
+    private string? _countedAs;
 
     private bool _excluded;
     private string? _categoryId;
     private string? _location;
     private string? _description;
     private int? _minutes;
+
+    private string ProjectLabel(string? key) =>
+        key is null or AutomaticProject ? "Automatic" : Projects.FirstOrDefault(project => project.Key == key).Label ?? key;
 
     private string AutomaticCategory =>
         Item.Match.Rule is { Action: RuleAction.Map } rule && Workspace.Config.FindCategory(rule.CategoryId) is { } category
@@ -91,6 +114,7 @@
         _categoryId = current?.CategoryId;
         _location = current?.Location;
         _description = current?.Description;
+        _countedAs = Item.Activity.SessionId is { Length: > 0 } sessionId ? Workspace.Journal.CountedAs.GetValueOrDefault(sessionId) : null;
         _minutes = _row.Blocks.All(block => block.Override?.Minutes is not null) ? _row.Blocks.Sum(block => block.Override!.Minutes) : null;
     }
 
@@ -99,6 +123,18 @@
         int?[] minutes = SessionRows.Share(_excluded ? null : _minutes, _row.Blocks.Select(block => block.Raw).ToList());
         Workspace.UpdateJournal(journal =>
         {
+            if (Item.Activity.Source == ActivitySource.Agent && Item.Activity.SessionId is { Length: > 0 } sessionId)
+            {
+                if (string.IsNullOrWhiteSpace(_countedAs))
+                {
+                    journal.CountedAs.Remove(sessionId);
+                }
+                else
+                {
+                    journal.CountedAs[sessionId] = _countedAs;
+                }
+            }
+
             for (int index = 0; index < _row.Blocks.Count; index++)
             {
                 ActivityResult block = _row.Blocks[index];

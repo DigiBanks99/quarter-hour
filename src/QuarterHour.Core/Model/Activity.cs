@@ -57,6 +57,17 @@ public sealed record Activity
     public string? ProjectPath { get; init; }
     public string? Repository { get; init; }
     public string? Branch { get; init; }
+
+    /// <summary>
+    /// The project key of the project the session ran in, when the session counts as another project
+    /// (see <see cref="Timesheets.CountedAs"/>); null when it counts as the one it ran in. The group, project name and
+    /// label of such a block are the counted-as project's.
+    /// </summary>
+    public string? RanInKey { get; init; }
+
+    /// <summary>The label of the project the session ran in, set together with <see cref="RanInKey"/>.</summary>
+    public string? RanInLabel { get; init; }
+
     public int MessageCount { get; init; }
 
     /// <summary>The commits attributed to this block of agent work, oldest first.</summary>

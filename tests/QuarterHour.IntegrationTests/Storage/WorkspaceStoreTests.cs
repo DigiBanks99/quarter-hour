@@ -96,6 +96,39 @@ public sealed class WorkspaceStoreTests : IDisposable
     }
 
     [Test]
+    public void WhatASessionCountsAsIsSavedReloadedAndClearedByRemovingIt()
+    {
+        Journal journal = _store.LoadJournal();
+        journal.CountedAs["s1"] = "client-360";
+        journal.CountedAs["s2"] = "home";
+        _store.SaveJournal(journal);
+        Journal reloaded = _store.LoadJournal();
+        reloaded.CountedAs.Remove("s2");
+        _store.SaveJournal(reloaded);
+
+        Journal cleared = _store.LoadJournal();
+
+        ItShouldKeepTheChoice();
+        ItShouldForgetAClearedChoice();
+
+        void ItShouldKeepTheChoice() => cleared.CountedAs["s1"].ShouldBe("client-360");
+
+        void ItShouldForgetAClearedChoice() => cleared.CountedAs.ContainsKey("s2").ShouldBeFalse();
+    }
+
+    [Test]
+    public void AJournalWrittenBeforeSessionsCouldCountAsAnotherProjectIsLoadedWithNoChoices()
+    {
+        File.WriteAllText(Path.Combine(_data.Path, "journal.json"), """{"candidates":{"commit:a1":{"blockId":"agent:x"}}}""");
+
+        Journal journal = _store.LoadJournal();
+
+        ItShouldHaveNoChoices();
+
+        void ItShouldHaveNoChoices() => journal.CountedAs.ShouldBeEmpty();
+    }
+
+    [Test]
     public void AnEntrysCategoryLocationAndDismissedWarningsAreSavedAndReloaded()
     {
         Journal journal = _store.LoadJournal();

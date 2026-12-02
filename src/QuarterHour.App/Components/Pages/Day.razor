@@ -171,6 +171,10 @@ else
                                                 <td>
                                                     <div class="qh-act-title"><MudIcon Icon="@Ui.SourceIcon(item.Activity.Source)" Size="Size.Small" /> @(session.IsFolded ? item.Activity.Title : item.Description)</div>
                                                     <div class="qh-act-meta">@Meta(session)</div>
+                                                    @if (item.Activity.RanInLabel is { } ranIn)
+                                                    {
+                                                        <div class="qh-act-meta" data-counted-as>ran in @ranIn · counted as @item.Activity.GroupLabel</div>
+                                                    }
                                                     @if (item.Activity.Source == ActivitySource.Agent && Sheet.Candidates.Count > 0)
                                                     {
                                                         <CandidateChips Items="@session.Blocks.SelectMany(block => Sheet.CandidatesOf(block.Activity.Id)).ToList()" ReassignHref="@($"mapping?view=commits&day={Ui.DateKey(_date)}")" />
@@ -926,6 +930,7 @@ else
         {
             { dialog => dialog.Item, item },
             { dialog => dialog.Blocks, SessionRows.BlocksOf(item, Sheet?.Activities ?? [item]) },
+            { dialog => dialog.Projects, CountedAs.Projects((Sheet?.Activities ?? [item]).Select(result => result.Activity)) },
         };
         await Dialogs.ShowAsync<ActivityDialog>("Edit activity", parameters, new DialogOptions { MaxWidth = MaxWidth.Small, FullWidth = true, CloseButton = true });
     }

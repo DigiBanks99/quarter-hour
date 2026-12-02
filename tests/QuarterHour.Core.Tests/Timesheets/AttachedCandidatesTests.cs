@@ -266,6 +266,7 @@ public sealed class AttachedCandidatesTests
     {
         Activity thursday = TestData.AgentBlock("s2", "portal", At(9).AddDays(3), 60, title: "Fix filters");
         Attach("commit:a1", new CandidateOverride { BlockId = thursday.Id });
+        _journal.CountedAs["s2"] = "portal";
 
         PeriodTimesheet sheet = Build([thursday], Commit("a1", "client-360", 20, "feat: add export"));
 
