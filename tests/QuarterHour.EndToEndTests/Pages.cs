@@ -32,7 +32,14 @@ internal static class Pages
             DateOnly current = DateOnly.ParseExact("1 " + shown, "d MMMM yyyy", CultureInfo.InvariantCulture);
             string button = current < new DateOnly(year, month, 1) ? "Next period" : "Previous period";
             await page.GetByRole(AriaRole.Button, new PageGetByRoleOptions { Name = button }).ClickAsync();
-            await Assertions.Expect(name).Not.ToHaveTextAsync(shown);
+            try
+            {
+                await Assertions.Expect(name).Not.ToHaveTextAsync(shown);
+            }
+            catch (PlaywrightException)
+            {
+                // A click made while the circuit was busy can be lost; the next turn reads the period again and clicks again.
+            }
         }
 
         throw new InvalidOperationException($"The period switcher never reached {target}.");
