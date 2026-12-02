@@ -222,11 +222,11 @@ public sealed class WorkspaceService
             IReadOnlyDictionary<string, string> friendlyNames = config.FriendlyProjectNames();
             List<Activity> agentWork = [.. agents.Sessions.SelectMany(session => AgentActivities.ToActivities(session, idleGap, padding, timeZone, friendlyNames))];
             AttributionResult? attribution = config.Agents.DescribeWithCommits || config.Agents.DescribeWithPullRequests
-                ? CandidateAttribution.Attribute(agentWork, commits.Commits, idleGap, timeZone, pullRequests?.Result.PullRequests, AttributionChoices.From(journal, friendlyNames))
+                ? CandidateAttribution.Attribute(agentWork, commits.Commits, idleGap, timeZone, pullRequests?.Result.PullRequests, AttributionChoices.From(journal, friendlyNames, period, [.. activities, .. agentWork]))
                 : null;
             activities.AddRange(attribution?.Activities ?? agentWork);
 
-            PeriodTimesheet sheet = new TimesheetBuilder().Build(period, config, journal, activities, Today) with { Candidates = attribution?.Placements ?? [] };
+            PeriodTimesheet sheet = new TimesheetBuilder().Build(period, config, journal, activities, Today, attribution?.Placements) with { Candidates = attribution?.Placements ?? [] };
             lock (_gate)
             {
                 if (version == _version)

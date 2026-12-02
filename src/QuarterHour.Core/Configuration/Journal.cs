@@ -60,16 +60,25 @@ public sealed class LineOverride
     public bool IsEmpty => string.IsNullOrWhiteSpace(Description) && string.IsNullOrWhiteSpace(Sentiment) && string.IsNullOrWhiteSpace(Ticket) && Minutes is null;
 }
 
-/// <summary>A commit or pull request moved to another block of agent work, or marked not relevant.</summary>
+/// <summary>
+/// A commit or pull request attached to somewhere other than where attribution put it, or marked not relevant. At most
+/// one target is set; journals written before entries and manual entries could be targets hold only a block.
+/// </summary>
 public sealed class CandidateOverride
 {
     /// <summary>The block of agent work (activity id) it describes instead.</summary>
     public string? BlockId { get; set; }
 
+    /// <summary>The entry (<see cref="ActivityOverride.Entry"/>) it describes instead.</summary>
+    public string? EntryId { get; set; }
+
+    /// <summary>The manual entry (<see cref="ManualEntry.Id"/>) it describes instead.</summary>
+    public string? ManualEntryId { get; set; }
+
     /// <summary>It describes nothing.</summary>
     public bool NotRelevant { get; set; }
 
-    public bool IsEmpty => BlockId is null && !NotRelevant;
+    public bool IsEmpty => BlockId is null && EntryId is null && ManualEntryId is null && !NotRelevant;
 }
 
 /// <summary>How an entry is described: the titles left out of its description, or a description of its own.</summary>
