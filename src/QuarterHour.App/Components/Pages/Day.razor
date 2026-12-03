@@ -297,7 +297,7 @@ else
                                                     else
                                                     {
                                                         <MudTextField T="string" Value="@line.Description" ValueChanged="value => SetLine(line, change => change.Description = Changed(value, line.Description))"
-                                                                      Variant="Variant.Text" Margin="Margin.Dense" Lines="@Math.Clamp(line.Description.Split('\n').Length, 1, 6)" DebounceInterval="800"
+                                                                      Variant="Variant.Text" Margin="Margin.Dense" Lines="1" MaxLines="6" Sizing="InputSizing.Auto" DebounceInterval="800"
                                                                       Adornment="Adornment.Start" AdornmentIcon="@Ui.SourceIcon(line.Source)" />
                                                     }
                                                 </td>
