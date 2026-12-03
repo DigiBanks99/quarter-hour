@@ -1,7 +1,9 @@
 // Grouping a day's activities into entries by dragging one onto another (HTML drag and drop). Blazor owns the rows;
 // this module only marks which rows a dragged activity may join, shows why the others refuse, and reports a drop.
 // Rows say what they are with data-target ("piece:<id>", "entry:<id>" or "out" for the take-out zone); handles say
-// what they drag with data-source (a piece id).
+// what they drag with data-source (a piece id). The same root also links the day's bar to the rows (see day-bar.js).
+
+import { BarLinks } from './day-bar.js';
 
 export function create(root, dotnet) {
     return new Grouping(root, dotnet);
@@ -19,6 +21,7 @@ class Grouping {
         this.candidate = null;
         this.lit = null;
         this.listeners = [];
+        this.links = new BarLinks(root);
         this.listen('dragstart', event => this.dragStart(event));
         this.listen('dragover', event => this.dragOver(event));
         this.listen('drop', event => this.drop(event));
@@ -175,6 +178,7 @@ class Grouping {
 
     dispose() {
         this.endDrag();
+        this.links.dispose();
         this.listeners.forEach(remove => remove());
     }
 }

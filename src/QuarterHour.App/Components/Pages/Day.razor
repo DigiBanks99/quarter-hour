@@ -71,24 +71,7 @@ else
         }
     </MudPaper>
 
-    <MudGrid Spacing="3">
-        <MudItem xs="12" lg="3">
-            <MudPaper Class="qh-panel" Elevation="0">
-                <div class="qh-panel-head">
-                    <MudText Typo="Typo.h6">Timeline</MudText>
-                    <MudSwitch T="bool" @bind-Value="_showHidden" Color="Color.Primary" Size="Size.Small" Label="@($"Show left-out ({hidden})")" />
-                </div>
-                @if (visible.Count == 0)
-                {
-                    <MudText Class="qh-muted">Nothing on this day yet.</MudText>
-                }
-                else
-                {
-                    <DayTimeline Date="_date" Items="visible" SelectedId="@_selected" OnSelect="Select" />
-                }
-            </MudPaper>
-        </MudItem>
-        <MudItem xs="12" lg="9">
+    <div class="qh-day-main">
             <div @ref="_groupRoot">
             <MudPaper Class="qh-panel" Elevation="0">
                 <MudTabs Elevation="0" Rounded="true" ApplyEffectsToContainer="true" TabPanelsClass="pt-3" @bind-ActivePanelIndex="_tab">
@@ -96,7 +79,18 @@ else
                         @{
                             List<ActivityRow> rows = Rows(visible);
                             List<CandidateTarget> candidateTargets = CandidateTargetsOf(rows);
+                            Dictionary<string, string> links = Links(rows);
                         }
+                        <div class="qh-bar-head">
+                            <div class="qh-bar-legend qh-muted">
+                                <span><i class="qh-bar-key qh-bar-key-session"></i>Session</span>
+                                <span><i class="qh-bar-key qh-bar-key-meeting"></i>Meeting</span>
+                                <span><i class="qh-bar-key qh-bar-key-gap"></i>Nothing recorded</span>
+                            </div>
+                            <MudSwitch T="bool" @bind-Value="_showHidden" Color="Color.Primary" Size="Size.Small" Label="@($"Show left-out ({hidden})")" />
+                        </div>
+                        <DayBarView Date="_date" Items="visible" IsWorkDay="day.Kind == DayKind.WorkDay"
+                                    LinkOf="item => links.GetValueOrDefault(item.PieceId) ?? PieceLink(item.PieceId)" OnOpen="OpenFromBar" />
                         <CandidateTray Tray="DayTray.For(Sheet.Candidates, _date, Workspace.TimeZone)" Targets="candidateTargets" OnAttach="AttachCandidate"
                                        OnNotRelevant="DismissCandidate" OnRestore="RestoreCandidate" OnMakeEntry="MakeEntryAsync" />
                         @if (visible.Count == 0)
@@ -121,7 +115,7 @@ else
                                             {
                                                 TimesheetLine? entryLine = lines.FirstOrDefault(line => line.EntryId == entryId);
                                                 bool open = _expanded.Contains(entryId);
-                                                <tr class="qh-entry-row" data-target="entry:@entryId" data-cand-target="@CandidateTarget.ForEntry(entryId)" @key="@($"entry:{entryId}")">
+                                                <tr class="qh-entry-row" data-target="entry:@entryId" data-link="@EntryLink(entryId)" data-cand-target="@CandidateTarget.ForEntry(entryId)" @key="@($"entry:{entryId}")">
                                                     <td class="qh-col-handle">
                                                         <MudIconButton Icon="@(open ? Icons.Material.Filled.ExpandLess : Icons.Material.Filled.ExpandMore)" Size="Size.Small"
                                                                        OnClick="() => ToggleEntry(entryId)" aria-label="@(open ? "Hide what's in this entry" : "Show what's in this entry")" aria-expanded="@(open ? "true" : "false")" />
@@ -159,7 +153,7 @@ else
                                             SessionRow session = row.Session!;
                                             ActivityResult item = session.Lead;
                                             List<GroupTarget> targets = Targets(item, visible);
-                                            <tr class="@RowClass(session)" data-target="piece:@item.PieceId" data-cand-target="@RowTarget(item)" @key="item.PieceId" @onclick="() => _selected = item.PieceId">
+                                            <tr class="@RowClass(session)" data-target="piece:@item.PieceId" data-link="@PieceLink(item.PieceId)" data-cand-target="@RowTarget(item)" @key="item.PieceId" @onclick="() => _selected = item.PieceId">
                                                 <td class="qh-col-handle">
                                                     @if (targets.Count > 0)
                                                     {
@@ -380,8 +374,7 @@ else
                     <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Add" Disabled="_manual.CategoryId is null || _manualHours <= 0" OnClick="AddManual">Add</MudButton>
                 </div>
             </MudPaper>
-        </MudItem>
-    </MudGrid>
+    </div>
 }
 
 @code {
@@ -438,10 +431,60 @@ else
 
     private void Go(DateOnly date) => Navigation.NavigateTo($"day/{Ui.DateKey(date)}");
 
-    private void Select(string pieceId)
+    // ── The bar across the top of the Activities tab ──────────────────────────────────────────────────────────
+
+    private static string PieceLink(string pieceId) => $"piece:{pieceId}";
+
+    private static string EntryLink(string entryId) => $"entry:{entryId}";
+
+    /// <summary>
+    /// The row each activity on show is listed on, by piece id: a session's blocks share their session's row, and an
+    /// entry's members share the entry's row unless the entry is open, when each is on its own row under it.
+    /// </summary>
+    private static Dictionary<string, string> Links(List<ActivityRow> rows)
     {
+        Dictionary<string, string> links = new(StringComparer.Ordinal);
+        foreach (ActivityRow row in rows)
+        {
+            if (row.EntryId is { } entryId)
+            {
+                foreach (ActivityResult member in row.Members)
+                {
+                    links[member.PieceId] = EntryLink(entryId);
+                }
+            }
+            else if (row.Session is { } session)
+            {
+                foreach (ActivityResult block in session.Blocks)
+                {
+                    links[block.PieceId] = PieceLink(session.Lead.PieceId);
+                }
+            }
+        }
+
+        return links;
+    }
+
+    /// <summary>A segment of the bar was clicked: opens its row's dialog. A manual entry has none, so its row is only selected.</summary>
+    private async Task OpenFromBar(string link)
+    {
+        if (link.StartsWith("entry:", StringComparison.Ordinal))
+        {
+            await EditEntry(link["entry:".Length..]);
+            return;
+        }
+
+        string pieceId = link.StartsWith("piece:", StringComparison.Ordinal) ? link["piece:".Length..] : link;
+        if (Sheet?.Activities.FirstOrDefault(item => item.PieceId == pieceId) is not { } item)
+        {
+            return;
+        }
+
         _selected = pieceId;
-        _tab = 0;
+        if (item.Activity.Source != ActivitySource.Manual)
+        {
+            await EditAsync(item);
+        }
     }
 
     private string AutomaticDayLocation(DaySummary day)

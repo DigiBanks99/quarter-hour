@@ -276,6 +276,12 @@
                     <MudSwitch T="bool" Value="Config.Targets.IgnoreMeetingsOnLeaveDays" ValueChanged="value => Save(config => config.Targets.IgnoreMeetingsOnLeaveDays = value)" Color="Color.Primary" Label="Leave out meetings on full leave days" />
                     <MudNumericField T="double" Value="Config.Targets.StandardDayHours" ValueChanged="value => Save(config => config.Targets.StandardDayHours = Math.Clamp(value, 0, 24))" Label="Hours in a working day"
                                      Min="0" Max="24" Variant="Variant.Outlined" Margin="Margin.Dense" Class="mt-2" />
+                    <MudStack Row="true" Spacing="2" Class="mt-2">
+                        <MudTimePicker Time="Config.Targets.WorkDayStart.ToTimeSpan()" TimeChanged="value => SetWorkHours(value, null)" Label="Working day starts" AmPm="false"
+                                       Variant="Variant.Outlined" Margin="Margin.Dense" Editable="true" data-work-start />
+                        <MudTimePicker Time="Config.Targets.WorkDayEnd.ToTimeSpan()" TimeChanged="value => SetWorkHours(null, value)" Label="Working day ends" AmPm="false"
+                                       Variant="Variant.Outlined" Margin="Margin.Dense" Editable="true" HelperText="The Day page's bar spans these hours" data-work-end />
+                    </MudStack>
                     <MudNumericField T="double" Value="Config.Targets.AllDayEventHours" ValueChanged="value => Save(config => config.Targets.AllDayEventHours = Math.Clamp(value, 0, 24))" Label="Hours an all-day event counts for"
                                      HelperText="For example leave mapped from an out-of-office event" Min="0" Max="24" Variant="Variant.Outlined" Margin="Margin.Dense" Class="mt-2" />
                 </MudPaper>
@@ -336,6 +342,24 @@
     }
 
     private void Save(Action<WorkspaceConfig> change) => Workspace.UpdateConfig(change);
+
+    private void SetWorkHours(TimeSpan? start, TimeSpan? end)
+    {
+        TimeOnly from = start is { } startTime ? TimeOnly.FromTimeSpan(startTime) : Config.Targets.WorkDayStart;
+        TimeOnly to = end is { } endTime ? TimeOnly.FromTimeSpan(endTime) : Config.Targets.WorkDayEnd;
+        if (from == Config.Targets.WorkDayStart && to == Config.Targets.WorkDayEnd)
+        {
+            return;
+        }
+
+        if (to <= from)
+        {
+            Snackbar.Add("The working day has to end after it starts.", Severity.Warning);
+            return;
+        }
+
+        Save(config => config.Targets.TrySetWorkHours(from, to));
+    }
 
     private void SaveAgents(Action<WorkspaceConfig> change)
     {

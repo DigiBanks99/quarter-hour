@@ -338,7 +338,7 @@ public sealed class BrowserTests(QuarterHourApp app)
         await Assertions.Expect(rows).ToHaveCountAsync(1);
         string row = await rows.InnerTextAsync();
         string tab = await page.GetByRole(AriaRole.Tab, new PageGetByRoleOptions { NameRegex = new System.Text.RegularExpressions.Regex("Activities") }).InnerTextAsync();
-        int timelineBlocks = await page.Locator(".qh-timeline .qh-blk").CountAsync();
+        int timelineBlocks = await page.Locator("[data-bar-segment]").CountAsync();
         bool crashed = await page.Locator("#blazor-error-ui").IsVisibleAsync();
 
         await page.Context.CloseAsync();
@@ -347,7 +347,7 @@ public sealed class BrowserTests(QuarterHourApp app)
         ItShouldSayHowManyBlocksWereFolded();
         ItShouldAddUpTheTimeInsteadOfUsingTheSpan();
         ItShouldCountTheRowOnce();
-        ItShouldKeepEveryBlockOnTheTimeline();
+        ItShouldKeepEveryBlockOnTheBar();
         ItShouldNotCrash();
 
         void ItShouldShowOneRowForTheSession() => row.ShouldContain("e2e-search");
@@ -362,7 +362,7 @@ public sealed class BrowserTests(QuarterHourApp app)
 
         void ItShouldCountTheRowOnce() => tab.ShouldContain("(1)");
 
-        void ItShouldKeepEveryBlockOnTheTimeline() => timelineBlocks.ShouldBe(3);
+        void ItShouldKeepEveryBlockOnTheBar() => timelineBlocks.ShouldBe(3);
 
         void ItShouldNotCrash() => crashed.ShouldBeFalse();
     }
@@ -448,6 +448,7 @@ public sealed class BrowserTests(QuarterHourApp app)
     }
 
     [Test]
+    [NotInParallel(QuarterHourApp.SplitDayKey)]
     public async Task ASessionSplitAcrossAnEntryAndTheRestOfTheDayIsMergedIntoTheEntry()
     {
         IPage page = await OpenDayAsync($"{QuarterHourApp.SeededSplitDay:yyyy-MM-dd}", 10);
@@ -778,6 +779,8 @@ public sealed class BrowserTests(QuarterHourApp app)
         await Assertions.Expect(item).ToHaveCountAsync(1);
         ILocator row = RowWith(page, "Plan the sprint");
         string rowBefore = await row.InnerTextAsync();
+        // The day's bar pushes the row to the bottom edge of the window; a drag that has to scroll to its target never starts.
+        await row.ScrollIntoViewIfNeededAsync();
 
         await item.DragToAsync(row);
         await Assertions.Expect(Tray(page)).ToHaveCountAsync(0);

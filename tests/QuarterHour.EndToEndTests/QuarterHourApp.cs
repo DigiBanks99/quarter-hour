@@ -6,6 +6,7 @@ using Aspire.Hosting.Testing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Playwright;
 using QuarterHour.Core.Configuration;
+using QuarterHour.Core.Model;
 using QuarterHour.Infrastructure.Storage;
 using TUnit.Core.Interfaces;
 
@@ -35,6 +36,9 @@ public sealed class QuarterHourApp : IAsyncInitializer, IAsyncDisposable
     /// <summary>The Wednesday after it, with one session of two blocks, the first already in an entry with two manual entries.</summary>
     public static readonly DateOnly SeededSplitDay = new(2026, 10, 14);
 
+    /// <summary>The first look at the split day writes its merge to the journal, so tests that open it run one at a time.</summary>
+    public const string SplitDayKey = "seeded split day";
+
     /// <summary>
     /// The Thursday after that, with a session that ran in "e2e-home" but whose only commit, attached to it by hand, is in
     /// "e2e-client", where another session of the day ran and made no commit.
@@ -58,6 +62,22 @@ public sealed class QuarterHourApp : IAsyncInitializer, IAsyncDisposable
 
     /// <summary>A Wednesday with no orphans on it or the day before.</summary>
     public static readonly DateOnly SeededQuietDay = new(2026, 9, 16);
+
+    /// <summary>
+    /// A Tuesday in October for the day's bar: a session of two blocks (08:00 and 08:40 local), a meeting (10:00–11:00),
+    /// a second session (14:00), a manual entry at 16:00 and one with no start time. Nothing happens from 11:00 to 14:00.
+    /// </summary>
+    public static readonly DateOnly SeededBarDay = new(2026, 10, 20);
+
+    /// <summary>The Wednesday after it, with nothing on it.</summary>
+    public static readonly DateOnly SeededEmptyBarDay = new(2026, 10, 21);
+
+    /// <summary>The Saturday after it, with nothing on it.</summary>
+    public static readonly DateOnly SeededEmptyWeekend = new(2026, 10, 24);
+
+    public const string BarMeeting = "Plan the bar";
+    public const string BarTimedManual = "Pair on the bar";
+    public const string BarUntimedManual = "Write the bar notes";
 
     /// <summary>The subjects of the orphan commits, as the timesheet words them.</summary>
     public const string MorningOrphan = "Tidy the footer";
@@ -178,6 +198,10 @@ public sealed class QuarterHourApp : IAsyncInitializer, IAsyncDisposable
         WriteSession(projectDirectory, "e2e-split", Path.Combine(_dataDirectory, "repositories", "e2e-search"),
             "2026-10-14T07:00", "2026-10-14T07:10", "2026-10-14T09:00", "2026-10-14T09:10", "2026-10-14T09:20");
         SeedAwaySession(projectDirectory);
+        WriteSession(projectDirectory, "e2e-bar-one", Path.Combine(_dataDirectory, "repositories", "e2e-bar"),
+            "2026-10-20T06:00", "2026-10-20T06:10", "2026-10-20T06:40", "2026-10-20T06:50");
+        WriteSession(projectDirectory, "e2e-bar-two", Path.Combine(_dataDirectory, "repositories", "e2e-bar"), "2026-10-20T12:00", "2026-10-20T12:10");
+        SeedBarMeeting();
 
         // A session in a folder that isn't the portal repository: it can't take the portal's commits by time, so they stay orphans.
         WriteSession(projectDirectory, "e2e-notes", Path.Combine(_dataDirectory, "repositories", "e2e-notes"), "2026-09-24T07:00", "2026-09-24T07:10");
@@ -208,6 +232,9 @@ public sealed class QuarterHourApp : IAsyncInitializer, IAsyncDisposable
             journal.ManualEntries.Add(new ManualEntry { Id = id, Date = date, Minutes = 30, CategoryId = DefaultWorkspace.ClientDevelopment, Description = description });
         }
 
+        journal.ManualEntries.Add(new ManualEntry { Id = "e2e-bar-timed", Date = SeededBarDay, Start = new TimeOnly(16, 0), Minutes = 30, CategoryId = DefaultWorkspace.ClientDevelopment, Description = BarTimedManual });
+        journal.ManualEntries.Add(new ManualEntry { Id = "e2e-bar-untimed", Date = SeededBarDay, Minutes = 30, CategoryId = DefaultWorkspace.ClientDevelopment, Description = BarUntimedManual });
+
         // Only the morning block of the split session is in the entry; the day's page merges the rest in.
         journal.Overrides["agent:claude-code:e2e-split:20261014T090000"] = new ActivityOverride { Entry = "e2e-split-entry" };
         SeedAwayChoice(journal);
@@ -215,6 +242,25 @@ public sealed class QuarterHourApp : IAsyncInitializer, IAsyncDisposable
     }
 
     private string? _awayCommit;
+
+    /// <summary>October's calendar, as if imported: one meeting on the bar's day, 10:00 to 11:00 local.</summary>
+    private void SeedBarMeeting() => new CalendarCache(new DataDirectory(_dataDirectory)).Save("2026-10", new CalendarSnapshot
+    {
+        FetchedAt = DateTimeOffset.UtcNow,
+        Source = "Imported e2e.ics",
+        Events =
+        [
+            new CalendarEvent
+            {
+                Id = "e2e-bar-meeting",
+                Subject = BarMeeting,
+                Start = new DateTimeOffset(2026, 10, 20, 10, 0, 0, TimeSpan.FromHours(2)),
+                End = new DateTimeOffset(2026, 10, 20, 11, 0, 0, TimeSpan.FromHours(2)),
+                Response = "accepted",
+                AttendeeCount = 3,
+            },
+        ],
+    });
 
     /// <summary>
     /// A session in a folder that isn't a repository ("e2e-home", 09:00 local), a second one in the "e2e-client" repository

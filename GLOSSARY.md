@@ -24,6 +24,14 @@ _Avoid_: Group (reserved for mapping), bundle, merge
 Time the user adds by hand because no source saw it.
 _Avoid_: Custom entry, adjustment
 
+**Day bar**:
+The thin bar across the top of the Day page's Activities tab. It spans the working hours (Settings → Targets), widened to whole hours to take in anything outside them. Each timed activity is drawn on it as a **segment**: one per block, so a session's blocks are several segments that all belong to its one row. Pointing at a segment marks its row, and pointing at a row marks its segments; clicking a segment opens its row's dialog. A segment is only the drawing of an activity; the activity itself is still a block, meeting or manual entry.
+_Avoid_: Timeline, calendar column
+
+**Gap**:
+Part of a working day's work hours where nothing that counts was recorded, hatched on the day bar. Weekends and holidays have none.
+_Avoid_: Hole, missing time (reserved for hours short of the standard day)
+
 ## Mapping
 
 **Group**:
