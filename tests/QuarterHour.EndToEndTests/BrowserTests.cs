@@ -314,13 +314,15 @@ public sealed class BrowserTests(QuarterHourApp app)
         IPage page = await OpenDayAsync("2026-11-01");
         await page.AddManualEntryAsync("Development", "Wire up the export");
         await ShowLinesAsync(page);
-        ILocator box = page.Locator(".qh-line-description textarea").First;
-        await Assertions.Expect(box).ToBeVisibleAsync();
+        ILocator boxes = page.Locator(".qh-line-description textarea");
+        await Assertions.Expect(boxes.First).ToBeVisibleAsync();
+        int index = Array.IndexOf(await boxes.EvaluateAllAsync<string[]>("boxes => boxes.map(box => box.value)"), "Wire up the export");
+        ILocator box = boxes.Nth(index);
         int singleLineInputs = await page.Locator(".qh-line-description input").CountAsync();
         await box.ClickAsync();
         await box.PressAsync("End");
         await box.PressAsync("Enter");
-        await box.PressSequentiallyAsync("Add the totals");
+        await page.Keyboard.InsertTextAsync("Add the totals");
         string typed = await box.InputValueAsync();
 
         await page.Context.CloseAsync();
@@ -330,7 +332,7 @@ public sealed class BrowserTests(QuarterHourApp app)
 
         void ItShouldNotUseASingleLineInput() => singleLineInputs.ShouldBe(0);
 
-        void ItShouldBreakTheLineOnEnter() => typed.ShouldEndWith("Wire up the export\nAdd the totals");
+        void ItShouldBreakTheLineOnEnter() => typed.ShouldBe("Wire up the export\nAdd the totals");
     }
 
     [Test]

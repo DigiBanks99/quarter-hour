@@ -370,7 +370,7 @@ else
                     <LocationSelect @bind-Value="_manual.Location" Label="Location" NullText="Day's location" />
                     <MudTimePicker @bind-Time="_manualStart" Label="Start (optional)" Variant="Variant.Outlined" Margin="Margin.Dense" Clearable="true" AmPm="false" />
                     <MudNumericField T="decimal" @bind-Value="_manualHours" Label="Hours" Variant="Variant.Outlined" Margin="Margin.Dense" Step="0.25m" Min="0.25m" Max="24m" Format="0.##" />
-                    <MudTextField T="string" @bind-Value="_manual.Description" Label="Description" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                    <MudTextField T="string" @bind-Value="_manual.Description" Immediate="true" Label="Description" Variant="Variant.Outlined" Margin="Margin.Dense" />
                     <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Add" Disabled="_manual.CategoryId is null || _manualHours <= 0" OnClick="AddManual">Add</MudButton>
                 </div>
             </MudPaper>
