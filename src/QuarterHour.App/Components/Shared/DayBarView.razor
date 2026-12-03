@@ -1,0 +1,83 @@
+@inject WorkspaceService Workspace
+
+@{
+    DayBar bar = DayBars.Build(Date, Items, Workspace.Config.Targets, IsWorkDay);
+}
+
+<div class="qh-bar" data-day-bar style="--lanes:@bar.Lanes" aria-label="The day's sessions, meetings and gaps">
+    <div class="qh-bar-track">
+        @foreach (BarGap gap in bar.Gaps)
+        {
+            <div class="qh-bar-gap" data-bar-gap style="@Place(bar, gap.Start, gap.End)" title="@($"Nothing recorded {Ui.Time(gap.Start)}–{Ui.Time(gap.End)}")"></div>
+        }
+        @foreach (BarTick tick in bar.Ticks)
+        {
+            <div class="@($"qh-bar-tick {(tick.IsLabelled ? "qh-bar-tick-labelled" : "")}")" style="left:@F(bar.Percent(tick.At))%"></div>
+        }
+        @foreach (BarSegment segment in bar.Segments)
+        {
+            Category? category = Workspace.Config.FindCategory(segment.Item.CategoryId);
+            string link = LinkOf(segment.Item);
+            string label = $"{Ui.Time(segment.Start)}–{Ui.Time(segment.End)} {segment.Item.Activity.Title}";
+            <button type="button" class="@SegmentClass(segment)" data-bar-segment="@segment.Kind.ToString().ToLowerInvariant()" data-link="@link"
+                    style="@($"{Place(bar, segment.Start, segment.End)};top:calc({segment.Lane} * var(--lane));--c:{Ui.ColorOf(category)}")"
+                    title="@Tooltip(segment, category)" aria-label="@label" @onclick="() => OnOpen.InvokeAsync(link)"></button>
+        }
+        @if (Date == Workspace.Today)
+        {
+            DateTime now = TimeZoneInfo.ConvertTime(DateTime.UtcNow, Workspace.TimeZone);
+            if (now > bar.Start && now < bar.End)
+            {
+                <div class="qh-bar-now" style="left:@F(bar.Percent(now))%"></div>
+            }
+        }
+    </div>
+    <div class="qh-bar-labels">
+        @foreach (BarTick tick in bar.Ticks.Where(tick => tick.IsLabelled))
+        {
+            <span data-bar-label style="left:@F(bar.Percent(tick.At))%">@(tick.At.Date > Date.ToDateTime(TimeOnly.MinValue) ? "24:00" : Ui.Time(tick.At))</span>
+        }
+    </div>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public DateOnly Date { get; set; }
+
+    /// <summary>The activities on show: timed ones become segments, the rest stay in the list only.</summary>
+    [Parameter, EditorRequired] public IReadOnlyList<ActivityResult> Items { get; set; } = [];
+
+    /// <summary>On a working day, the parts of the work hours with nothing in them are hatched.</summary>
+    [Parameter] public bool IsWorkDay { get; set; }
+
+    /// <summary>The key of the row of the list an activity is shown on, which its segments and the row share.</summary>
+    [Parameter, EditorRequired] public Func<ActivityResult, string> LinkOf { get; set; } = item => item.PieceId;
+
+    /// <summary>A segment was clicked: given its row's key.</summary>
+    [Parameter] public EventCallback<string> OnOpen { get; set; }
+
+    private static string Place(DayBar bar, DateTime from, DateTime to) =>
+        $"left:{F(bar.Percent(from))}%;width:{F(bar.Width(from, to))}%";
+
+    private static string SegmentClass(BarSegment segment) => string.Join(" ", new[]
+    {
+        "qh-bar-seg",
+        segment.Kind == BarSegmentKind.Meeting ? "qh-bar-meeting" : null,
+        segment.Item.Status == ActivityStatus.Unmapped ? "qh-bar-unmapped" : null,
+        segment.Item.IsCounting ? null : "qh-bar-left-out",
+    }.OfType<string>());
+
+    private static string Tooltip(BarSegment segment, Category? category)
+    {
+        ActivityResult item = segment.Item;
+        string kind = segment.Kind switch
+        {
+            BarSegmentKind.Meeting => "Meeting",
+            BarSegmentKind.Manual => "Manual entry",
+            _ => "Session",
+        };
+        string text = $"{item.Activity.Title}\n{kind} · {Ui.Time(segment.Start)}–{Ui.Time(segment.End)} ({Ui.Duration(item.Raw)})\n{category?.DisplayName ?? Ui.Status(item.Status).Label}";
+        return item.WasClipped ? $"{text}\nCounts {Ui.Duration(item.Counted)}: overlaps other activities" : text;
+    }
+
+    private static string F(double value) => value.ToString("0.###", CultureInfo.InvariantCulture);
+}

@@ -202,6 +202,25 @@ public sealed class TargetSettings
     public bool ReduceTargetByLeave { get; set; } = true;
     public double StandardDayHours { get; set; } = 8;
 
+    /// <summary>When the working day starts, for the Day page's bar: the gaps in it are shown.</summary>
+    public TimeOnly WorkDayStart { get; set; } = new(8, 0);
+
+    /// <summary>When the working day ends. One before <see cref="WorkDayStart"/> means 08:00 to 17:00.</summary>
+    public TimeOnly WorkDayEnd { get; set; } = new(17, 0);
+
+    /// <summary>Sets the working day, or changes nothing and says false when it would end before (or as) it starts.</summary>
+    public bool TrySetWorkHours(TimeOnly start, TimeOnly end)
+    {
+        if (end <= start)
+        {
+            return false;
+        }
+
+        WorkDayStart = start;
+        WorkDayEnd = end;
+        return true;
+    }
+
     /// <summary>Hours an included all-day event (such as leave) counts for on a working day.</summary>
     public double AllDayEventHours { get; set; } = 8;
 
