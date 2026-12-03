@@ -41,6 +41,32 @@ public sealed class QuarterHourApp : IAsyncInitializer, IAsyncDisposable
     /// </summary>
     public static readonly DateOnly SeededAwayDay = new(2026, 10, 15);
 
+    /// <summary>
+    /// A Monday in September with two orphan commits (10:00 and 15:00 local), one more from 21:00 the evening before, and a manual
+    /// entry to attach them to.
+    /// </summary>
+    public static readonly DateOnly SeededTrayDay = new(2026, 9, 21);
+
+    /// <summary>A Thursday with one orphan commit, and a session (09:00 local) and a manual entry to attach it to.</summary>
+    public static readonly DateOnly SeededPickerDay = new(2026, 9, 24);
+
+    /// <summary>A Monday with one orphan commit and a manual entry to drag it onto.</summary>
+    public static readonly DateOnly SeededDragDay = new(2026, 9, 28);
+
+    /// <summary>A Monday with one orphan commit and nothing on the page to attach it to.</summary>
+    public static readonly DateOnly SeededBareDay = new(2026, 9, 7);
+
+    /// <summary>A Wednesday with no orphans on it or the day before.</summary>
+    public static readonly DateOnly SeededQuietDay = new(2026, 9, 16);
+
+    /// <summary>The subjects of the orphan commits, as the timesheet words them.</summary>
+    public const string MorningOrphan = "Tidy the footer";
+    public const string AfternoonOrphan = "Add search filters";
+    public const string EveningBeforeOrphan = "Late night cleanup";
+    public const string PickerOrphan = "Handle empty carts";
+    public const string DragOrphan = "Add dark mode";
+    public const string BareOrphan = "Explain the tray";
+
     /// <summary>The subject of the seeded commit, as the timesheet words it.</summary>
     public const string SeededCommitText = "Add export";
 
@@ -123,6 +149,19 @@ public sealed class QuarterHourApp : IAsyncInitializer, IAsyncDisposable
         Git(repository, [], "config", "user.name", "E2E");
         Git(repository, new() { ["GIT_AUTHOR_DATE"] = commitDate, ["GIT_COMMITTER_DATE"] = commitDate }, "commit", "--allow-empty", "--quiet", "-m", "feat: add export");
 
+        foreach ((string date, string subject) in new[]
+        {
+            ("2026-09-21T08:00:00Z", "fix: tidy the footer"),
+            ("2026-09-21T13:00:00Z", "feat: add search filters"),
+            ("2026-09-20T19:00:00Z", "chore: late night cleanup"),
+            ("2026-09-24T08:00:00Z", "fix: handle empty carts"),
+            ("2026-09-28T08:00:00Z", "feat: add dark mode"),
+            ("2026-09-07T08:00:00Z", "docs: explain the tray"),
+        })
+        {
+            Git(repository, new() { ["GIT_AUTHOR_DATE"] = date, ["GIT_COMMITTER_DATE"] = date }, "commit", "--allow-empty", "--quiet", "-m", subject);
+        }
+
         string sessions = Path.Combine(_dataDirectory, "sessions");
         string projectDirectory = Path.Combine(sessions, "projects", "e2e-portal");
         Directory.CreateDirectory(projectDirectory);
@@ -139,6 +178,9 @@ public sealed class QuarterHourApp : IAsyncInitializer, IAsyncDisposable
         WriteSession(projectDirectory, "e2e-split", Path.Combine(_dataDirectory, "repositories", "e2e-search"),
             "2026-10-14T07:00", "2026-10-14T07:10", "2026-10-14T09:00", "2026-10-14T09:10", "2026-10-14T09:20");
         SeedAwaySession(projectDirectory);
+
+        // A session in a folder that isn't the portal repository: it can't take the portal's commits by time, so they stay orphans.
+        WriteSession(projectDirectory, "e2e-notes", Path.Combine(_dataDirectory, "repositories", "e2e-notes"), "2026-09-24T07:00", "2026-09-24T07:10");
         AgentScannerSettings claude = config.Agents.Scanners.Single(scanner => scanner.Kind == AgentKind.ClaudeCode);
         claude.Enabled = true;
         claude.Paths = [sessions];
@@ -154,6 +196,16 @@ public sealed class QuarterHourApp : IAsyncInitializer, IAsyncDisposable
         {
             journal.ManualEntries.Add(new ManualEntry { Id = id, Date = SeededSplitDay, Minutes = 30, CategoryId = DefaultWorkspace.ClientDevelopment, Description = description });
             journal.Overrides[$"manual:{id}"] = new ActivityOverride { Entry = "e2e-split-entry" };
+        }
+
+        foreach ((string id, DateOnly date, string description) in new[]
+        {
+            ("e2e-t1", SeededTrayDay, "Prepare the demo"),
+            ("e2e-t2", SeededPickerDay, "Review the pull requests"),
+            ("e2e-t3", SeededDragDay, "Plan the sprint"),
+        })
+        {
+            journal.ManualEntries.Add(new ManualEntry { Id = id, Date = date, Minutes = 30, CategoryId = DefaultWorkspace.ClientDevelopment, Description = description });
         }
 
         // Only the morning block of the split session is in the entry; the day's page merges the rest in.

@@ -1,0 +1,83 @@
+@* The commits and pull requests of one row of the day page: a count that opens in place, and on each item a move and "Not relevant". *@
+@if (Items.Count > 0)
+{
+    <div class="qh-cands" data-candidates @onclick:stopPropagation="true">
+        <button type="button" class="qh-cand-toggle" aria-expanded="@(_open ? "true" : "false")" @onclick="() => _open = !_open">
+            <MudIcon Icon="@(_open ? Icons.Material.Filled.ExpandLess : Icons.Material.Filled.ExpandMore)" Size="Size.Small" />
+            <span data-candidates-count>@Summary(Items)</span>
+        </button>
+        @if (_open)
+        {
+            <ul class="qh-cand-list">
+                @foreach (Placement item in Items)
+                {
+                    (string mark, string how) = Mark(item);
+                    <li class="@($"qh-cand-item qh-cand-{item.Place.ToString().ToLowerInvariant()}")" data-candidate="@item.Key" title="@($"{how}\n\n{item.Details}")">
+                        <b>@mark</b>
+                        <code class="qh-cand-ref">@item.Reference</code>
+                        @if (item.PullRequest?.Url is { } url)
+                        {
+                            <a href="@url" target="_blank" rel="noopener" class="qh-cand-text">@Title(item)</a>
+                        }
+                        else
+                        {
+                            <span class="qh-cand-text">@Title(item)</span>
+                        }
+                        <span class="qh-cand-actions">
+                            <MudMenu Icon="@Icons.Material.Outlined.DriveFileMove" Size="Size.Small" Dense="true" MaxHeight="360" AriaLabel="Move to another row" title="Move to another row">
+                                @foreach (CandidateTarget target in Targets.Where(target => target.Key != CurrentKey))
+                                {
+                                    <MudMenuItem OnClick="() => OnMove.InvokeAsync((item, target.Key))">@target.Label</MudMenuItem>
+                                }
+                            </MudMenu>
+                            <MudTooltip Text="Not relevant">
+                                <MudIconButton Icon="@Icons.Material.Outlined.VisibilityOff" Size="Size.Small" OnClick="() => OnNotRelevant.InvokeAsync(item)" aria-label="Mark not relevant" />
+                            </MudTooltip>
+                        </span>
+                    </li>
+                }
+            </ul>
+        }
+    </div>
+}
+
+@code {
+    private bool _open;
+
+    [Parameter] public IReadOnlyList<Placement> Items { get; set; } = [];
+
+    /// <summary>The rows of the page an item can move to.</summary>
+    [Parameter] public IReadOnlyList<CandidateTarget> Targets { get; set; } = [];
+
+    /// <summary>The key of the row this list belongs to, which "move" leaves out.</summary>
+    [Parameter] public string? CurrentKey { get; set; }
+
+    [Parameter] public EventCallback<(Placement Item, string Target)> OnMove { get; set; }
+
+    [Parameter] public EventCallback<Placement> OnNotRelevant { get; set; }
+
+    public static (string Mark, string How) Mark(Placement item) => item.Place switch
+    {
+        CandidatePlace.Claimed => ("✓", "Claimed: the session's tool output shows it made this"),
+        CandidatePlace.Moved => ("↪", "Moved here by you"),
+        CandidatePlace.NotRelevant => ("⊘", "Marked not relevant by you"),
+        CandidatePlace.InEntry => ("✎", "Made into a manual entry"),
+        CandidatePlace.Unattributed => ("?", "No session could take it"),
+        _ => ("~", "Attributed by time: the session was working in the project when it was made"),
+    };
+
+    /// <summary>"2 commits · 1 pull request": what the collapsed list says.</summary>
+    public static string Summary(IReadOnlyList<Placement> items)
+    {
+        int commits = items.Count(item => item.Commit is not null);
+        int pullRequests = items.Count - commits;
+        return string.Join(" · ", new[]
+        {
+            commits > 0 ? Ui.Plural(commits, "commit") : null,
+            pullRequests > 0 ? Ui.Plural(pullRequests, "pull request") : null,
+        }.OfType<string>());
+    }
+
+    /// <summary>The commit's subject, or the pull request's title, as the timesheet words it.</summary>
+    public static string Title(Placement item) => item.PullRequest is { } pullRequest ? QuarterHour.Core.Model.CommitSubjects.Clean(pullRequest.Title) : item.Text;
+}

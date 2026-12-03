@@ -16,6 +16,7 @@ class Grouping {
         this.allowed = {};
         this.reasons = {};
         this.dragging = null;
+        this.candidate = null;
         this.lit = null;
         this.listeners = [];
         this.listen('dragstart', event => this.dragStart(event));
@@ -39,7 +40,24 @@ class Grouping {
         return !!target && (this.allowed[this.dragging] || []).includes(target.dataset.target);
     }
 
+    // Commits and pull requests of the tray are dragged by the whole item (data-cand) onto rows that take them (data-cand-target).
+    dragStartCandidate(item, event) {
+        this.candidate = item.dataset.cand;
+        event.dataTransfer.setData('text/plain', this.candidate);
+        event.dataTransfer.effectAllowed = 'move';
+        this.root.classList.add('qh-grouping');
+        for (const target of this.root.querySelectorAll('[data-cand-target]')) {
+            target.classList.add('qh-group-on');
+        }
+    }
+
     dragStart(event) {
+        const item = event.target.closest?.('[data-cand]');
+        if (item) {
+            this.dragStartCandidate(item, event);
+            return;
+        }
+
         const handle = event.target.closest('[data-source]');
         if (!handle) {
             return;
@@ -69,6 +87,17 @@ class Grouping {
     }
 
     dragOver(event) {
+        if (this.candidate) {
+            const row = event.target.closest('[data-cand-target]');
+            if (row) {
+                event.preventDefault();
+                event.dataTransfer.dropEffect = 'move';
+            }
+
+            this.highlight(row);
+            return;
+        }
+
         if (!this.dragging) {
             return;
         }
@@ -88,6 +117,18 @@ class Grouping {
     }
 
     drop(event) {
+        if (this.candidate) {
+            const row = event.target.closest('[data-cand-target]');
+            const key = this.candidate;
+            this.endDrag();
+            if (row) {
+                event.preventDefault();
+                this.dotnet.invokeMethodAsync('OnAttachCandidate', key, row.dataset.candTarget);
+            }
+
+            return;
+        }
+
         const target = event.target.closest('[data-target]');
         const source = this.dragging;
         const ok = this.accepts(target);
@@ -119,6 +160,7 @@ class Grouping {
 
     endDrag() {
         this.dragging = null;
+        this.candidate = null;
         this.highlight(null);
         const hint = this.root.querySelector('[data-group-hint]');
         if (hint && hint.dataset.groupHint) {

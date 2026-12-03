@@ -1,0 +1,76 @@
+@* The tray above a day's rows: the commits and pull requests no session took, to drag onto a row, attach through a picker, or dismiss. *@
+@if (!Tray.IsEmpty)
+{
+    <MudPaper Class="qh-panel qh-tray" Elevation="0" data-tray>
+        @if (Tray.HasWaiting)
+        {
+            <div class="qh-panel-head">
+                <MudText Typo="Typo.h6">Commits and pull requests without a row</MudText>
+                <span class="qh-muted qh-tray-hint">Drag one onto a row, or pick the row to attach it to.</span>
+            </div>
+            @Section("Today", Tray.Today)
+            @Section("From the day before", Tray.FromDayBefore)
+        }
+        @if (Tray.NotRelevant.Count > 0)
+        {
+            <details class="qh-tray-dismissed" data-tray-dismissed>
+                <summary>Not relevant (@Tray.NotRelevant.Count)</summary>
+                @foreach (Placement item in Tray.NotRelevant)
+                {
+                    <div class="qh-tray-item qh-tray-item-dismissed" data-candidate="@item.Key" title="@item.Details">
+                        <code class="qh-cand-ref">@item.Reference</code>
+                        <span class="qh-cand-text">@CandidateList.Title(item)</span>
+                        <span class="qh-cand-actions">
+                            <MudButton Size="Size.Small" Variant="Variant.Text" StartIcon="@Icons.Material.Outlined.Undo" OnClick="() => OnRestore.InvokeAsync(item)">Restore</MudButton>
+                        </span>
+                    </div>
+                }
+            </details>
+        }
+    </MudPaper>
+}
+
+@code {
+    [Parameter, EditorRequired] public DayTray Tray { get; set; } = default!;
+
+    /// <summary>The rows of the page an item can be attached to.</summary>
+    [Parameter] public IReadOnlyList<CandidateTarget> Targets { get; set; } = [];
+
+    [Parameter] public EventCallback<(Placement Item, string Target)> OnAttach { get; set; }
+
+    [Parameter] public EventCallback<Placement> OnNotRelevant { get; set; }
+
+    [Parameter] public EventCallback<Placement> OnRestore { get; set; }
+
+    [Parameter] public EventCallback<Placement> OnMakeEntry { get; set; }
+
+    private RenderFragment Section(string title, IReadOnlyList<Placement> items) => @<text>
+        @if (items.Count > 0)
+        {
+            <div class="qh-tray-section" data-tray-section="@title">
+                <div class="qh-tray-title">@title <span class="qh-muted">(@items.Count)</span></div>
+                @foreach (Placement item in items)
+                {
+                    <div class="qh-tray-item" draggable="true" data-cand="@item.Key" title="@item.Details">
+                        <MudIcon Icon="@Icons.Material.Filled.DragIndicator" Size="Size.Small" Class="qh-tray-grip" />
+                        <code class="qh-cand-ref">@item.Reference</code>
+                        <span class="qh-cand-text">@CandidateList.Title(item)</span>
+                        <span class="qh-cand-actions">
+                            <MudMenu Icon="@Icons.Material.Outlined.DriveFileMove" Size="Size.Small" Dense="true" MaxHeight="360" Disabled="@(Targets.Count == 0)"
+                                     AriaLabel="Attach to a row" title="@(Targets.Count == 0 ? "There is no row on this page to attach it to" : "Attach to a row")">
+                                @foreach (CandidateTarget target in Targets)
+                                {
+                                    <MudMenuItem OnClick="() => OnAttach.InvokeAsync((item, target.Key))">@target.Label</MudMenuItem>
+                                }
+                            </MudMenu>
+                            <MudTooltip Text="Make it a manual entry">
+                                <MudIconButton Icon="@Icons.Material.Outlined.PostAdd" Size="Size.Small" OnClick="() => OnMakeEntry.InvokeAsync(item)" aria-label="Make an entry" />
+                            </MudTooltip>
+                            <MudButton Size="Size.Small" Variant="Variant.Text" StartIcon="@Icons.Material.Outlined.VisibilityOff" OnClick="() => OnNotRelevant.InvokeAsync(item)">Not relevant</MudButton>
+                        </span>
+                    </div>
+                }
+            </div>
+        }
+    </text>;
+}

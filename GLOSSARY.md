@@ -57,7 +57,7 @@ Evidence in an agent session's transcript that the session itself made a particu
 _Avoid_: Proof, link, tag
 
 **Attribution**:
-The decision that a candidate describes a particular block's work. Claimed candidates are attributed to the claiming block, whatever folder the session ran in; others by time, to a block that touched the candidate's project. The user may attach a candidate to any block, entry or manual entry of the period, or mark it not relevant, and that choice wins. An attached candidate only adds its subject to that item's description, never time.
+The decision that a candidate describes a particular block's work. Claimed candidates are attributed to the claiming block, whatever folder the session ran in; others by time, to a block that touched the candidate's project. The user may attach a candidate to any block, entry or manual entry of the period, or mark it not relevant (and restore it), on the Day page, and that choice wins. An attached candidate only adds its subject to that item's description, never time.
 _Avoid_: Assignment, mapping (reserved for categories)
 
 **Touched**:
@@ -65,5 +65,5 @@ A block touched a project when its own project is that one (or shares its friend
 _Avoid_: Visited, worked on
 
 **Orphan**:
-A candidate that no block can be attributed. An orphan never creates time on its own; the user may turn it into a manual entry.
+A candidate that no block can be attributed. An orphan never creates time on its own; the user may turn it into a manual entry. Orphans wait in the Day page's tray, from the day they were made and the morning after.
 _Avoid_: Stray, unassigned commit
