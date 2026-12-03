@@ -4,9 +4,11 @@ namespace QuarterHour.EndToEndTests;
 
 /// <summary>
 /// The Day page's bar of sessions, meetings and gaps, across the top of the Activities tab, and how it links to the rows.
-/// These tests only look and point: nothing they do is saved.
+/// These tests only look and point: nothing they do is saved. They run one after another, so they add one browser at a
+/// time to the load the other tests run under.
 /// </summary>
 [ClassDataSource<QuarterHourApp>(Shared = SharedType.PerTestSession)]
+[NotInParallel(QuarterHourApp.BarTestsKey)]
 public sealed class DayBarTests(QuarterHourApp app)
 {
     [Test]
@@ -318,7 +320,7 @@ public sealed class DayBarTests(QuarterHourApp app)
     }
 
     [Test]
-    [NotInParallel(QuarterHourApp.SplitDayKey)]
+    [NotInParallel([QuarterHourApp.BarTestsKey, QuarterHourApp.SplitDayKey])]
     public async Task ASegmentOfWorkInAClosedEntryHighlightsTheEntrysRow()
     {
         IPage page = await OpenDayAsync(QuarterHourApp.SeededSplitDay);
@@ -373,7 +375,14 @@ public sealed class DayBarTests(QuarterHourApp app)
         await page.ShowPeriodAsync(day.Year, day.Month);
         await page.GotoAsync($"/day/{day:yyyy-MM-dd}");
         await page.WaitForInteractiveAsync();
-        await Assertions.Expect(page.Locator("[data-day-bar]")).ToBeVisibleAsync();
+        // The first look at a period builds its timesheet (agent sessions, git history), which can take a while when
+        // the tests run side by side.
+        await Assertions.Expect(page.Locator("[data-day-bar]")).ToBeVisibleAsync(new() { Timeout = 60_000 });
+        if (day == QuarterHourApp.SeededBarDay)
+        {
+            await Assertions.Expect(page.Locator("[data-bar-segment]")).ToHaveCountAsync(5, new() { Timeout = 30_000 });
+        }
+
         return page;
     }
 }
