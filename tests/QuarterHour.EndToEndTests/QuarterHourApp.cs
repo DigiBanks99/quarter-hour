@@ -39,6 +39,9 @@ public sealed class QuarterHourApp : IAsyncInitializer, IAsyncDisposable
     /// <summary>The first look at the split day writes its merge to the journal, so tests that open it run one at a time.</summary>
     public const string SplitDayKey = "seeded split day";
 
+    /// <summary>The day bar's tests run one at a time.</summary>
+    public const string BarTestsKey = "day bar";
+
     /// <summary>
     /// The Thursday after that, with a session that ran in "e2e-home" but whose only commit, attached to it by hand, is in
     /// "e2e-client", where another session of the day ran and made no commit.
