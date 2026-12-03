@@ -93,13 +93,12 @@ else
             <MudPaper Class="qh-panel" Elevation="0">
                 <MudTabs Elevation="0" Rounded="true" ApplyEffectsToContainer="true" TabPanelsClass="pt-3" @bind-ActivePanelIndex="_tab">
                     <MudTabPanel Text="@($"Activities ({SessionRows.Fold(visible).Count})")">
-                        @if (Sheet.Unattributed.Count(candidate => candidate.Day(Workspace.TimeZone) == _date) is > 0 and var orphans)
-                        {
-                            <MudAlert Severity="Severity.Info" Dense="true" Class="mb-2">
-                                @Ui.Plural(orphans, "commit or pull request", "commits and pull requests") from this day @(orphans == 1 ? "isn't" : "aren't") on any session.
-                                <MudLink Href="@($"mapping?view=commits&day={Ui.DateKey(_date)}")">Attribute or make an entry</MudLink>
-                            </MudAlert>
+                        @{
+                            List<ActivityRow> rows = Rows(visible);
+                            List<CandidateTarget> candidateTargets = CandidateTargetsOf(rows);
                         }
+                        <CandidateTray Tray="DayTray.For(Sheet.Candidates, _date, Workspace.TimeZone)" Targets="candidateTargets" OnAttach="AttachCandidate"
+                                       OnNotRelevant="DismissCandidate" OnRestore="RestoreCandidate" OnMakeEntry="MakeEntryAsync" />
                         @if (visible.Count == 0)
                         {
                             <MudText Class="qh-muted">No activities. Sync the calendar, or add a manual entry below.</MudText>
@@ -116,13 +115,13 @@ else
                                         <tr><th class="qh-col-handle"></th><th>Time</th><th>Activity</th><th>Status</th><th>Category</th><th>Location</th><th class="qh-num">Time</th><th></th></tr>
                                     </thead>
                                     <tbody>
-                                        @foreach (ActivityRow row in Rows(visible))
+                                        @foreach (ActivityRow row in rows)
                                         {
                                             @if (row.EntryId is { } entryId)
                                             {
                                                 TimesheetLine? entryLine = lines.FirstOrDefault(line => line.EntryId == entryId);
                                                 bool open = _expanded.Contains(entryId);
-                                                <tr class="qh-entry-row" data-target="entry:@entryId" @key="@($"entry:{entryId}")">
+                                                <tr class="qh-entry-row" data-target="entry:@entryId" data-cand-target="@CandidateTarget.ForEntry(entryId)" @key="@($"entry:{entryId}")">
                                                     <td class="qh-col-handle">
                                                         <MudIconButton Icon="@(open ? Icons.Material.Filled.ExpandLess : Icons.Material.Filled.ExpandMore)" Size="Size.Small"
                                                                        OnClick="() => ToggleEntry(entryId)" aria-label="@(open ? "Hide what's in this entry" : "Show what's in this entry")" aria-expanded="@(open ? "true" : "false")" />
@@ -133,7 +132,7 @@ else
                                                         <div class="qh-act-meta">Entry of @Ui.Plural(SessionRows.Fold(row.Members).Count, "activity", "activities") · @string.Join(", ", row.Members.Select(member => member.Activity.GroupLabel).Distinct())</div>
                                                         @if (Sheet.CandidatesOfEntry(entryId).ToList() is { Count: > 0 } attachedToEntry)
                                                         {
-                                                            <CandidateChips Items="@attachedToEntry" />
+                                                            <CandidateList Items="@attachedToEntry" Targets="candidateTargets" CurrentKey="@CandidateTarget.ForEntry(entryId)" OnMove="MoveCandidate" OnNotRelevant="DismissCandidate" />
                                                         }
                                                     </td>
                                                     <td></td>
@@ -160,7 +159,7 @@ else
                                             SessionRow session = row.Session!;
                                             ActivityResult item = session.Lead;
                                             List<GroupTarget> targets = Targets(item, visible);
-                                            <tr class="@RowClass(session)" data-target="piece:@item.PieceId" @key="item.PieceId" @onclick="() => _selected = item.PieceId">
+                                            <tr class="@RowClass(session)" data-target="piece:@item.PieceId" data-cand-target="@RowTarget(item)" @key="item.PieceId" @onclick="() => _selected = item.PieceId">
                                                 <td class="qh-col-handle">
                                                     @if (targets.Count > 0)
                                                     {
@@ -177,11 +176,11 @@ else
                                                     }
                                                     @if (item.Activity.Source == ActivitySource.Agent && Sheet.Candidates.Count > 0)
                                                     {
-                                                        <CandidateChips Items="@session.Blocks.SelectMany(block => Sheet.CandidatesOf(block.Activity.Id)).ToList()" ReassignHref="@($"mapping?view=commits&day={Ui.DateKey(_date)}")" />
+                                                        <CandidateList Items="@session.Blocks.SelectMany(block => Sheet.CandidatesOf(block.Activity.Id)).ToList()" Targets="candidateTargets" CurrentKey="@RowTarget(item)" OnMove="MoveCandidate" OnNotRelevant="DismissCandidate" />
                                                     }
                                                     @if (item.Activity.Source == ActivitySource.Manual && ManualEntryId(item) is { } manualId && Sheet.CandidatesOfManualEntry(manualId).ToList() is { Count: > 0 } attachedToManual)
                                                     {
-                                                        <CandidateChips Items="@attachedToManual" />
+                                                        <CandidateList Items="@attachedToManual" Targets="candidateTargets" CurrentKey="@RowTarget(item)" OnMove="MoveCandidate" OnNotRelevant="DismissCandidate" />
                                                     }
                                                 </td>
                                                 <td><StatusChip Status="item.Status" Reason="@Reason(item)" /></td>
@@ -546,6 +545,104 @@ else
         if (line.EntryId is { } entryId)
         {
             BreakUp(entryId);
+        }
+    }
+
+    // ── Commits and pull requests ─────────────────────────────────────────────────────────────────────────────
+
+    /// <summary>What a row of the day takes a commit or pull request as, or null for a row that takes none (a meeting).</summary>
+    private static string? RowTarget(ActivityResult item) => item.Activity.Source switch
+    {
+        ActivitySource.Agent => CandidateTarget.ForBlock(item.Activity.Id),
+        ActivitySource.Manual when ManualEntryId(item) is { } manualId => CandidateTarget.ForManualEntry(manualId),
+        _ => null,
+    };
+
+    /// <summary>The rows on show that can take a commit or pull request, in the order they appear.</summary>
+    private List<CandidateTarget> CandidateTargetsOf(List<ActivityRow> rows)
+    {
+        List<CandidateTarget> targets = [];
+        foreach (ActivityRow row in rows)
+        {
+            if (row.EntryId is { } entryId)
+            {
+                targets.Add(new CandidateTarget(CandidateTarget.ForEntry(entryId), $"Entry: {FirstLine(EntryLine(entryId)?.Description)}"));
+            }
+            else if (row.Session is { } session && RowTarget(session.Lead) is { } key)
+            {
+                string title = session.IsFolded ? session.Lead.Activity.Title : session.Lead.Description;
+                targets.Add(new CandidateTarget(key, $"{TimeText(session.Lead)} {title}".Trim()));
+            }
+        }
+
+        return targets;
+    }
+
+    private bool IsOnShow(string target) => CandidateTargetsOf(Rows(Visible())).Any(candidate => candidate.Key == target);
+
+    private Task MoveCandidate((Placement Item, string Target) move) => AttachCandidate(move);
+
+    private Task AttachCandidate((Placement Item, string Target) attach)
+    {
+        Attach(attach.Item, attach.Target);
+        return Task.CompletedTask;
+    }
+
+    private void Attach(Placement candidate, string target)
+    {
+        if (CandidateTarget.ToOverride(target) is not { } choice || !IsOnShow(target))
+        {
+            Snackbar.Add("That row is no longer on the page.", Severity.Warning);
+            return;
+        }
+
+        Workspace.UpdateJournal(journal => journal.Candidates[candidate.Key] = choice);
+        Snackbar.Add($"{candidate.Reference} is attached to its new row.", Severity.Success);
+    }
+
+    [JSInvokable]
+    public Task OnAttachCandidate(string key, string target)
+    {
+        if (Sheet?.Candidates.FirstOrDefault(candidate => candidate.Key == key) is { } candidate)
+        {
+            Attach(candidate, target);
+        }
+
+        return Task.CompletedTask;
+    }
+
+    private Task DismissCandidate(Placement candidate)
+    {
+        Workspace.UpdateJournal(journal => journal.Candidates[candidate.Key] = new CandidateOverride { NotRelevant = true });
+        Snackbar.Add($"{candidate.Reference} is marked not relevant.", Severity.Info);
+        return Task.CompletedTask;
+    }
+
+    private Task RestoreCandidate(Placement candidate)
+    {
+        Workspace.UpdateJournal(journal => journal.Candidates.Remove(candidate.Key));
+        Snackbar.Add($"{candidate.Reference} is back.", Severity.Info);
+        return Task.CompletedTask;
+    }
+
+    private async Task MakeEntryAsync(Placement candidate)
+    {
+        if (Sheet is null)
+        {
+            return;
+        }
+
+        ManualEntry draft = CandidateEntries.Draft([candidate], Sheet, Workspace.ConfigSnapshot(), Workspace.TimeZone);
+        DialogParameters<ManualEntryDialog> parameters = new()
+        {
+            { dialog => dialog.Entry, draft },
+            { dialog => dialog.Intro, "No agent session saw this work, so it has no time yet. Say how long it took and it becomes a manual entry; delete the entry and it goes back to the tray." },
+        };
+        IDialogReference dialog = await Dialogs.ShowAsync<ManualEntryDialog>("Create an entry", parameters, new DialogOptions { MaxWidth = MaxWidth.Small, FullWidth = true, CloseButton = true });
+        if (await dialog.Result is { Canceled: false, Data: ManualEntry entry })
+        {
+            Workspace.UpdateJournal(journal => journal.ManualEntries.Add(entry));
+            Snackbar.Add($"Added {Ui.Hours(entry.Minutes)} on {Ui.Day(entry.Date)}: {entry.Description}", Severity.Success);
         }
     }
 

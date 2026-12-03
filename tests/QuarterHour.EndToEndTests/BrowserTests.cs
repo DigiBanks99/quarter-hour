@@ -53,7 +53,7 @@ public sealed class BrowserTests(QuarterHourApp app)
     }
 
     [Test]
-    public async Task TheCommitsBoardIsOpenedWithoutAgentWork()
+    public async Task TheMappingPageHasNoCommitsBoard()
     {
         IPage page = await app.OpenPageAsync();
         List<string> consoleErrors = [];
@@ -65,25 +65,33 @@ public sealed class BrowserTests(QuarterHourApp app)
             }
         };
 
-        await page.GotoAsync("/mapping");
+        await page.GotoAsync("/mapping?view=commits&day=2026-09-21");
         await page.WaitForInteractiveAsync();
-        await page.GetByRole(AriaRole.Button, new PageGetByRoleOptions { NameRegex = new System.Text.RegularExpressions.Regex("Commits & PRs") }).ClickAsync();
-        await Assertions.Expect(page.Locator(".qh-board-candidates")).ToBeVisibleAsync();
+        await Assertions.Expect(page.GetByRole(AriaRole.Button, new PageGetByRoleOptions { NameRegex = new System.Text.RegularExpressions.Regex("^Meetings") })).ToBeVisibleAsync();
         await page.WaitForLoadStateAsync(LoadState.NetworkIdle);
+        int commitsButtons = await page.GetByRole(AriaRole.Button, new PageGetByRoleOptions { NameRegex = new System.Text.RegularExpressions.Regex("Commits & PRs") }).CountAsync();
+        int commitsBoards = await page.Locator(".qh-board-candidates, .qh-orphans").CountAsync();
+        int categoryTargets = await page.Locator(".qh-target").CountAsync();
         bool crashed = await page.Locator("#blazor-error-ui").IsVisibleAsync();
-        string unattributed = await page.Locator(".qh-orphans .qh-col-head").InnerTextAsync();
-
-        ItShouldNotCrashTheCircuit();
-        ItShouldShowAnEmptyUnattributedColumn();
-        ItShouldNotLogErrorsInTheBrowser();
 
         await page.Context.CloseAsync();
 
-        void ItShouldNotCrashTheCircuit() => crashed.ShouldBeFalse();
+        ItShouldOfferNoCommitsView();
+        ItShouldShowNoCommitsBoardEvenWhenAskedFor();
+        ItShouldStillShowTheCategoriesBoard();
+        ItShouldNotCrashOrLogErrors();
 
-        void ItShouldShowAnEmptyUnattributedColumn() => unattributed.ShouldContain("Unattributed (0)");
+        void ItShouldOfferNoCommitsView() => commitsButtons.ShouldBe(0);
 
-        void ItShouldNotLogErrorsInTheBrowser() => consoleErrors.ShouldBeEmpty();
+        void ItShouldShowNoCommitsBoardEvenWhenAskedFor() => commitsBoards.ShouldBe(0);
+
+        void ItShouldStillShowTheCategoriesBoard() => categoryTargets.ShouldBeGreaterThan(0);
+
+        void ItShouldNotCrashOrLogErrors()
+        {
+            crashed.ShouldBeFalse();
+            consoleErrors.ShouldBeEmpty();
+        }
     }
 
     [Test]
@@ -589,111 +597,434 @@ public sealed class BrowserTests(QuarterHourApp app)
     private static Task ShowActivitiesAsync(IPage page) =>
         page.GetByRole(AriaRole.Tab, new PageGetByRoleOptions { NameRegex = new System.Text.RegularExpressions.Regex("Activities") }).ClickAsync();
 
-    [Test]
-    public async Task ACommitIsMovedToAnEntryAndPutBack()
+
+    /// <summary>The day the seeded session and its commit are on: the tests that change them run one at a time.</summary>
+    private const string CommitDay = "seeded commit day";
+
+    private static readonly System.Text.RegularExpressions.Regex OneCommit = new(@"^1 commit$");
+
+    private static ILocator Tray(IPage page) => page.Locator("[data-tray]");
+
+    private static ILocator TraySection(IPage page, string title) => page.Locator($"[data-tray-section='{title}'] .qh-tray-item");
+
+    private static ILocator SessionRow(IPage page) =>
+        page.Locator(".qh-activities tbody tr:not(.qh-entry-row)").Filter(new LocatorFilterOptions { HasText = "e2e-portal" });
+
+    private static ILocator RowWith(IPage page, string text) =>
+        page.Locator(".qh-activities tbody tr").Filter(new LocatorFilterOptions { HasText = text });
+
+    private static (List<string> Errors, Action<IPage> Watch) ConsoleErrors()
     {
-        IPage page = await app.OpenPageAsync();
-        List<string> consoleErrors = [];
-        page.Console += (_, message) =>
+        List<string> errors = [];
+        return (errors, page => page.Console += (_, message) =>
         {
             if (message.Type == "error")
             {
-                consoleErrors.Add(message.Text);
+                errors.Add(message.Text);
             }
-        };
+        });
+    }
 
-        // Tall enough to show the card and every target at once: the mouse can only reach what is on screen.
-        await page.SetViewportSizeAsync(1280, 1400);
-        await page.GotoAsync("/settings");
-        await page.WaitForInteractiveAsync();
-        await page.ShowPeriodAsync(2026, 9);
-        await page.NavigateAsync("Mapping");
-        await page.GetByRole(AriaRole.Button, new PageGetByRoleOptions { NameRegex = new System.Text.RegularExpressions.Regex("Commits & PRs") }).ClickAsync();
-        ILocator card = page.Locator(".qh-cand-card").Filter(new LocatorFilterOptions { HasText = QuarterHourApp.SeededCommitText });
-        await Assertions.Expect(card).ToBeVisibleAsync();
-        await card.ClickAsync();
-        string before = await page.Locator(".qh-detail-mapping").InnerTextAsync();
-        DayEntry entryBefore = await ReadEntryAsync();
-
-        await DragAsync(page, card.Locator(".qh-port-source"), page.Locator(".qh-target-entry"));
-        await Assertions.Expect(page.Locator(".qh-detail-mapping")).ToContainTextAsync("the entry on");
-        string moved = await page.Locator(".qh-detail-mapping").InnerTextAsync();
-        DayEntry entryAfter = await ReadEntryAsync();
-
-        await page.GetByRole(AriaRole.Button, new PageGetByRoleOptions { Name = "Undo my change" }).ClickAsync();
-        await Assertions.Expect(page.Locator(".qh-detail-mapping")).Not.ToContainTextAsync("the entry on");
-        DayEntry entryReset = await ReadEntryAsync();
+    [Test]
+    public async Task TheTrayListsTheDaysOrphansAndTheEveningBefores()
+    {
+        IPage page = await OpenDayAsync($"{QuarterHourApp.SeededTrayDay:yyyy-MM-dd}", 9);
+        (List<string> errors, Action<IPage> watch) = ConsoleErrors();
+        watch(page);
+        await Assertions.Expect(Tray(page)).ToBeVisibleAsync();
+        string today = string.Join("\n", await TraySection(page, "Today").AllInnerTextsAsync());
+        int todayCount = await TraySection(page, "Today").CountAsync();
+        string before = string.Join("\n", await TraySection(page, "From the day before").AllInnerTextsAsync());
+        int beforeCount = await TraySection(page, "From the day before").CountAsync();
+        int dismissed = await page.Locator("[data-tray-dismissed]").CountAsync();
+        int rowsWithCommits = await page.Locator(".qh-activities [data-candidates]").CountAsync();
         bool crashed = await page.Locator("#blazor-error-ui").IsVisibleAsync();
 
         await page.Context.CloseAsync();
 
-        ItShouldStartDescribedByTheSession();
-        ItShouldSayTheCommitOnTheEntryOnceMoved();
-        ItShouldKeepTheEntrysOwnTitles();
-        ItShouldNotChangeTheEntrysTime();
-        ItShouldShowTheCommitOnTheEntry();
-        ItShouldSayNothingOfTheCommitOncePutBack();
+        ItShouldListBothOfTheDaysOrphansUnderToday();
+        ItShouldListTheEveningBeforeUnderFromTheDayBefore();
+        ItShouldNotMixTheDaysUp();
+        ItShouldHaveNoNotRelevantSectionYet();
+        ItShouldListNothingOnTheRowsUntilSomethingIsAttached();
         ItShouldNotCrashOrLogErrors();
 
-        void ItShouldStartDescribedByTheSession()
+        void ItShouldListBothOfTheDaysOrphansUnderToday()
         {
-            before.ShouldContain("by time");
-            before.ShouldNotContain("the entry");
-            entryBefore.Description.ShouldNotContain(QuarterHourApp.SeededCommitText);
-            entryBefore.Chips.ShouldBe(0);
+            todayCount.ShouldBe(2);
+            today.ShouldContain(QuarterHourApp.MorningOrphan);
+            today.ShouldContain(QuarterHourApp.AfternoonOrphan);
         }
 
-        void ItShouldSayTheCommitOnTheEntryOnceMoved()
+        void ItShouldListTheEveningBeforeUnderFromTheDayBefore()
         {
-            moved.ShouldContain("moved here by you");
-            entryAfter.Description.ShouldContain($"e2e-portal: {QuarterHourApp.SeededCommitText}");
+            beforeCount.ShouldBe(1);
+            before.ShouldContain(QuarterHourApp.EveningBeforeOrphan);
         }
 
-        void ItShouldKeepTheEntrysOwnTitles() => QuarterHourApp.SeededEntryTitles.ShouldAllBe(title => entryAfter.Description.Contains(title));
-
-        void ItShouldNotChangeTheEntrysTime() => entryAfter.Hours.ShouldBe(entryBefore.Hours);
-
-        void ItShouldShowTheCommitOnTheEntry() => entryAfter.Chips.ShouldBe(1);
-
-        void ItShouldSayNothingOfTheCommitOncePutBack()
+        void ItShouldNotMixTheDaysUp()
         {
-            entryReset.Description.ShouldBe(entryBefore.Description);
-            entryReset.Chips.ShouldBe(0);
+            today.ShouldNotContain(QuarterHourApp.EveningBeforeOrphan);
+            before.ShouldNotContain(QuarterHourApp.MorningOrphan);
+            before.ShouldNotContain(QuarterHourApp.AfternoonOrphan);
+        }
+
+        void ItShouldHaveNoNotRelevantSectionYet() => dismissed.ShouldBe(0);
+
+        void ItShouldListNothingOnTheRowsUntilSomethingIsAttached() => rowsWithCommits.ShouldBe(0);
+
+        void ItShouldNotCrashOrLogErrors()
+        {
+            crashed.ShouldBeFalse();
+            errors.ShouldBeEmpty();
+        }
+    }
+
+    [Test]
+    [Arguments("2026-09-16")]
+    [Arguments("2026-09-23")]
+    public async Task ADayWithoutOrphansOnItOrTheDayBeforeShowsNoTray(string day)
+    {
+        IPage page = await OpenDayAsync(day, 9);
+        await Assertions.Expect(page.GetByRole(AriaRole.Tab, new PageGetByRoleOptions { NameRegex = new System.Text.RegularExpressions.Regex("Activities") })).ToBeVisibleAsync();
+        await page.WaitForLoadStateAsync(LoadState.NetworkIdle);
+        int trays = await Tray(page).CountAsync();
+        int sections = await page.Locator("[data-tray-section], [data-tray-dismissed]").CountAsync();
+        bool crashed = await page.Locator("#blazor-error-ui").IsVisibleAsync();
+
+        await page.Context.CloseAsync();
+
+        ItShouldShowNoTray();
+        ItShouldNotCrash();
+
+        void ItShouldShowNoTray()
+        {
+            trays.ShouldBe(0);
+            sections.ShouldBe(0);
+        }
+
+        void ItShouldNotCrash() => crashed.ShouldBeFalse();
+    }
+
+    [Test]
+    public async Task AnOrphanIsAttachedToASessionThroughThePicker()
+    {
+        IPage page = await OpenDayAsync($"{QuarterHourApp.SeededPickerDay:yyyy-MM-dd}", 9);
+        (List<string> errors, Action<IPage> watch) = ConsoleErrors();
+        watch(page);
+        ILocator item = TraySection(page, "Today").Filter(new LocatorFilterOptions { HasText = QuarterHourApp.PickerOrphan });
+        await Assertions.Expect(item).ToHaveCountAsync(1);
+        ILocator session = RowWith(page, "e2e-notes");
+        int sessionListBefore = await session.Locator("[data-candidates]").CountAsync();
+
+        await item.GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Attach to a row" }).ClickAsync();
+        await Assertions.Expect(page.GetByRole(AriaRole.Menuitem).First).ToBeVisibleAsync();
+        int pickerChoices = await page.GetByRole(AriaRole.Menuitem).CountAsync();
+        await page.GetByRole(AriaRole.Menuitem).Filter(new LocatorFilterOptions { HasText = "e2e-notes" }).First.ClickAsync();
+        await Assertions.Expect(Tray(page)).ToHaveCountAsync(0);
+        int trayAfter = await Tray(page).CountAsync();
+        await Assertions.Expect(session.Locator("[data-candidates-count]")).ToHaveTextAsync(OneCommit);
+        int openedByDefault = await session.Locator(".qh-cand-list").CountAsync();
+        string manualRow = await RowWith(page, "Review the pull requests").InnerTextAsync();
+        await session.GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { NameRegex = new System.Text.RegularExpressions.Regex("1 commit") }).ClickAsync();
+        string expanded = await session.Locator(".qh-cand-list").InnerTextAsync();
+        await ShowLinesAsync(page);
+        string lines = await DescriptionsAsync(page);
+        bool crashed = await page.Locator("#blazor-error-ui").IsVisibleAsync();
+
+        await page.Context.CloseAsync();
+
+        ItShouldNotListItOnTheSessionBeforehand();
+        ItShouldOfferEveryRowThatTakesCommits();
+        ItShouldTakeItOutOfTheTrayAtOnce();
+        ItShouldCollapseTheSessionsListToACount();
+        ItShouldListTheCommitWhenOpened();
+        ItShouldLeaveTheOtherRowAlone();
+        ItShouldAddItsSubjectToTheSessionsDescription();
+        ItShouldNotCrashOrLogErrors();
+
+        void ItShouldNotListItOnTheSessionBeforehand() => sessionListBefore.ShouldBe(0);
+
+        void ItShouldOfferEveryRowThatTakesCommits() => pickerChoices.ShouldBe(2);
+
+        void ItShouldTakeItOutOfTheTrayAtOnce() => trayAfter.ShouldBe(0);
+
+        void ItShouldCollapseTheSessionsListToACount() => openedByDefault.ShouldBe(0);
+
+        void ItShouldListTheCommitWhenOpened()
+        {
+            expanded.ShouldContain(QuarterHourApp.PickerOrphan);
+            System.Text.RegularExpressions.Regex.IsMatch(expanded, @"\b[0-9a-f]{7}\b").ShouldBeTrue();
+        }
+
+        void ItShouldLeaveTheOtherRowAlone() => manualRow.ShouldNotContain("commit");
+
+        void ItShouldAddItsSubjectToTheSessionsDescription() => lines.ShouldContain(QuarterHourApp.PickerOrphan);
+
+        void ItShouldNotCrashOrLogErrors()
+        {
+            crashed.ShouldBeFalse();
+            errors.ShouldBeEmpty();
+        }
+    }
+
+    [Test]
+    public async Task AnOrphanIsDraggedOntoARow()
+    {
+        IPage page = await OpenDayAsync($"{QuarterHourApp.SeededDragDay:yyyy-MM-dd}", 9);
+        (List<string> errors, Action<IPage> watch) = ConsoleErrors();
+        watch(page);
+        ILocator item = TraySection(page, "Today").Filter(new LocatorFilterOptions { HasText = QuarterHourApp.DragOrphan });
+        await Assertions.Expect(item).ToHaveCountAsync(1);
+        ILocator row = RowWith(page, "Plan the sprint");
+        string rowBefore = await row.InnerTextAsync();
+
+        await item.DragToAsync(row);
+        await Assertions.Expect(Tray(page)).ToHaveCountAsync(0);
+        await Assertions.Expect(row.Locator("[data-candidates-count]")).ToHaveTextAsync(OneCommit);
+        await ShowLinesAsync(page);
+        string lines = await DescriptionsAsync(page);
+        bool crashed = await page.Locator("#blazor-error-ui").IsVisibleAsync();
+
+        await page.Context.CloseAsync();
+
+        ItShouldHaveShownNoCommitsOnTheRowBefore();
+        ItShouldAddItsSubjectToTheRowsDescription();
+        ItShouldNotCrashOrLogErrors();
+
+        void ItShouldHaveShownNoCommitsOnTheRowBefore() => rowBefore.ShouldNotContain("commit");
+
+        void ItShouldAddItsSubjectToTheRowsDescription() => lines.ShouldContain(QuarterHourApp.DragOrphan);
+
+        void ItShouldNotCrashOrLogErrors()
+        {
+            crashed.ShouldBeFalse();
+            errors.ShouldBeEmpty();
+        }
+    }
+
+    [Test]
+    public async Task AnOrphanIsMarkedNotRelevantAndRestoredFromACollapsedSection()
+    {
+        IPage page = await OpenDayAsync($"{QuarterHourApp.SeededBareDay:yyyy-MM-dd}", 9);
+        (List<string> errors, Action<IPage> watch) = ConsoleErrors();
+        watch(page);
+        ILocator item = TraySection(page, "Today").Filter(new LocatorFilterOptions { HasText = QuarterHourApp.BareOrphan });
+        await Assertions.Expect(item).ToHaveCountAsync(1);
+        bool pickerDisabled = await item.GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Attach to a row" }).IsDisabledAsync();
+        int dismissedBefore = await page.Locator("[data-tray-dismissed]").CountAsync();
+
+        await item.GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Not relevant" }).ClickAsync();
+        ILocator dismissed = page.Locator("[data-tray-dismissed]");
+        await Assertions.Expect(dismissed).ToBeVisibleAsync();
+        int waitingAfter = await page.Locator("[data-tray-section]").CountAsync();
+        string summary = await dismissed.Locator("summary").InnerTextAsync();
+        bool openedByDefault = await dismissed.EvaluateAsync<bool>("details => details.open");
+        bool listedWhileCollapsed = await dismissed.Locator(".qh-tray-item").First.IsVisibleAsync();
+        await dismissed.Locator("summary").ClickAsync();
+        string listed = await dismissed.Locator(".qh-tray-item").InnerTextAsync();
+
+        await dismissed.GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Restore" }).ClickAsync();
+        await Assertions.Expect(TraySection(page, "Today").Filter(new LocatorFilterOptions { HasText = QuarterHourApp.BareOrphan })).ToHaveCountAsync(1);
+        int dismissedAfterRestore = await page.Locator("[data-tray-dismissed]").CountAsync();
+        bool crashed = await page.Locator("#blazor-error-ui").IsVisibleAsync();
+
+        await page.Context.CloseAsync();
+
+        ItShouldNotOfferARowToAttachItToWhenThePageHasNone();
+        ItShouldHaveNoNotRelevantSectionAtFirst();
+        ItShouldTakeItOutOfTheWaitingListAtOnce();
+        ItShouldCountWhatIsNotRelevant();
+        ItShouldKeepTheSectionCollapsedAndItsItemsHidden();
+        ItShouldListTheDismissedCommitWhenOpened();
+        ItShouldPutTheRestoredCommitBackAndDropTheSection();
+        ItShouldNotCrashOrLogErrors();
+
+        void ItShouldNotOfferARowToAttachItToWhenThePageHasNone() => pickerDisabled.ShouldBeTrue();
+
+        void ItShouldHaveNoNotRelevantSectionAtFirst() => dismissedBefore.ShouldBe(0);
+
+        void ItShouldTakeItOutOfTheWaitingListAtOnce() => waitingAfter.ShouldBe(0);
+
+        void ItShouldCountWhatIsNotRelevant() => summary.ShouldContain("Not relevant (1)");
+
+        void ItShouldKeepTheSectionCollapsedAndItsItemsHidden()
+        {
+            openedByDefault.ShouldBeFalse();
+            listedWhileCollapsed.ShouldBeFalse();
+        }
+
+        void ItShouldListTheDismissedCommitWhenOpened() => listed.ShouldContain(QuarterHourApp.BareOrphan);
+
+        void ItShouldPutTheRestoredCommitBackAndDropTheSection() => dismissedAfterRestore.ShouldBe(0);
+
+        void ItShouldNotCrashOrLogErrors()
+        {
+            crashed.ShouldBeFalse();
+            errors.ShouldBeEmpty();
+        }
+    }
+
+    [Test]
+    [NotInParallel(CommitDay)]
+    public async Task ACommitOnASessionRowIsMovedToAnEntryAndBack()
+    {
+        IPage page = await OpenDayAsync($"{QuarterHourApp.SeededDay:yyyy-MM-dd}", 9);
+        (List<string> errors, Action<IPage> watch) = ConsoleErrors();
+        watch(page);
+        ILocator session = SessionRow(page);
+        ILocator entry = page.Locator(".qh-entry-row");
+        await Assertions.Expect(session.Locator("[data-candidates-count]")).ToHaveTextAsync(OneCommit);
+        int openedByDefault = await session.Locator(".qh-cand-list").CountAsync();
+        int entryListBefore = await entry.Locator("[data-candidates]").CountAsync();
+        int trayBefore = await Tray(page).CountAsync();
+        DayLine before = await ReadLineAsync(page);
+
+        await session.GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { NameRegex = new System.Text.RegularExpressions.Regex("1 commit") }).ClickAsync();
+        string listed = await session.Locator(".qh-cand-list").InnerTextAsync();
+        await session.GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Move to another row" }).ClickAsync();
+        await Assertions.Expect(page.GetByRole(AriaRole.Menuitem).First).ToBeVisibleAsync();
+        int targetsOffered = await page.GetByRole(AriaRole.Menuitem).CountAsync();
+        string ownRowOffered = string.Join("\n", await page.GetByRole(AriaRole.Menuitem).AllInnerTextsAsync());
+        await page.GetByRole(AriaRole.Menuitem).Filter(new LocatorFilterOptions { HasText = "Entry:" }).First.ClickAsync();
+        await Assertions.Expect(entry.Locator("[data-candidates-count]")).ToHaveTextAsync(OneCommit);
+        int sessionListAfter = await session.Locator("[data-candidates]").CountAsync();
+        DayLine moved = await ReadLineAsync(page);
+
+        await entry.GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { NameRegex = new System.Text.RegularExpressions.Regex("1 commit") }).ClickAsync();
+        await entry.GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Move to another row" }).ClickAsync();
+        await page.GetByRole(AriaRole.Menuitem).Filter(new LocatorFilterOptions { HasText = "e2e-portal" }).First.ClickAsync();
+        await Assertions.Expect(session.Locator("[data-candidates-count]")).ToHaveTextAsync(OneCommit);
+        int entryListBack = await entry.Locator("[data-candidates]").CountAsync();
+        DayLine back = await ReadLineAsync(page);
+        bool crashed = await page.Locator("#blazor-error-ui").IsVisibleAsync();
+
+        await page.Context.CloseAsync();
+
+        ItShouldStartWithTheListCollapsedToACount();
+        ItShouldListTheCommitsShortShaAndSubjectOnceOpened();
+        ItShouldShowNoListOnARowWithoutCommits();
+        ItShouldShowNoTrayForACommitThatIsOnARow();
+        ItShouldOfferTheOtherRowsButNotItsOwn();
+        ItShouldMoveTheCommitOffTheSessionAndOntoTheEntry();
+        ItShouldAddTheSubjectToTheEntryAndKeepItsTitlesAndTime();
+        ItShouldPutItBackOnTheSession();
+        ItShouldNotCrashOrLogErrors();
+
+        void ItShouldStartWithTheListCollapsedToACount() => openedByDefault.ShouldBe(0);
+
+        void ItShouldListTheCommitsShortShaAndSubjectOnceOpened()
+        {
+            listed.ShouldContain(QuarterHourApp.SeededCommitText);
+            System.Text.RegularExpressions.Regex.IsMatch(listed, @"\b[0-9a-f]{7}\b").ShouldBeTrue();
+        }
+
+        void ItShouldShowNoListOnARowWithoutCommits() => entryListBefore.ShouldBe(0);
+
+        void ItShouldShowNoTrayForACommitThatIsOnARow() => trayBefore.ShouldBe(0);
+
+        void ItShouldOfferTheOtherRowsButNotItsOwn()
+        {
+            targetsOffered.ShouldBe(1);
+            ownRowOffered.ShouldNotContain("e2e-portal");
+        }
+
+        void ItShouldMoveTheCommitOffTheSessionAndOntoTheEntry() => sessionListAfter.ShouldBe(0);
+
+        void ItShouldAddTheSubjectToTheEntryAndKeepItsTitlesAndTime()
+        {
+            before.Description.ShouldNotContain(QuarterHourApp.SeededCommitText);
+            moved.Description.ShouldContain($"e2e-portal: {QuarterHourApp.SeededCommitText}");
+            QuarterHourApp.SeededEntryTitles.ShouldAllBe(title => moved.Description.Contains(title));
+            moved.Hours.ShouldBe(before.Hours);
+        }
+
+        void ItShouldPutItBackOnTheSession()
+        {
+            entryListBack.ShouldBe(0);
+            back.Description.ShouldBe(before.Description);
+            back.Hours.ShouldBe(before.Hours);
         }
 
         void ItShouldNotCrashOrLogErrors()
         {
             crashed.ShouldBeFalse();
-            consoleErrors.ShouldBeEmpty();
+            errors.ShouldBeEmpty();
         }
     }
 
-    /// <summary>Pulls a line from a card's port to a target, as a person does with the mouse.</summary>
-    private static async Task DragAsync(IPage page, ILocator port, ILocator target)
+    [Test]
+    [NotInParallel(CommitDay)]
+    public async Task ACommitOnARowIsMarkedNotRelevantAndRestoredFromTheTray()
     {
-        LocatorBoundingBoxResult from = await port.BoundingBoxAsync() ?? throw new InvalidOperationException("The card has no port to pull from.");
-        LocatorBoundingBoxResult to = await target.BoundingBoxAsync() ?? throw new InvalidOperationException("The target isn't on show.");
-        await page.Mouse.MoveAsync(from.X + from.Width / 2, from.Y + from.Height / 2);
-        await page.Mouse.DownAsync();
-        await page.Mouse.MoveAsync(to.X + to.Width / 2, to.Y + to.Height / 2, new MouseMoveOptions { Steps = 12 });
-        await page.Mouse.UpAsync();
+        IPage page = await OpenDayAsync($"{QuarterHourApp.SeededDay:yyyy-MM-dd}", 9);
+        (List<string> errors, Action<IPage> watch) = ConsoleErrors();
+        watch(page);
+        ILocator session = SessionRow(page);
+        await Assertions.Expect(session.Locator("[data-candidates-count]")).ToHaveTextAsync(OneCommit);
+
+        await session.GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { NameRegex = new System.Text.RegularExpressions.Regex("1 commit") }).ClickAsync();
+        await session.GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Mark not relevant" }).ClickAsync();
+        ILocator dismissed = page.Locator("[data-tray-dismissed]");
+        await Assertions.Expect(dismissed).ToBeVisibleAsync();
+        int sessionList = await session.Locator("[data-candidates]").CountAsync();
+        int waiting = await page.Locator("[data-tray-section]").CountAsync();
+        string summary = await dismissed.Locator("summary").InnerTextAsync();
+        await dismissed.Locator("summary").ClickAsync();
+        string listed = await dismissed.Locator(".qh-tray-item").InnerTextAsync();
+
+        await dismissed.GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Restore" }).ClickAsync();
+        await Assertions.Expect(session.Locator("[data-candidates-count]")).ToHaveTextAsync(OneCommit);
+        int trayAfter = await Tray(page).CountAsync();
+        bool crashed = await page.Locator("#blazor-error-ui").IsVisibleAsync();
+
+        await page.Context.CloseAsync();
+
+        ItShouldTakeTheCommitOffItsRow();
+        ItShouldNotPutADismissedCommitInTheWaitingLists();
+        ItShouldListItUnderNotRelevant();
+        ItShouldGiveItBackToItsRowOnceRestored();
+        ItShouldNotCrashOrLogErrors();
+
+        void ItShouldTakeTheCommitOffItsRow() => sessionList.ShouldBe(0);
+
+        void ItShouldNotPutADismissedCommitInTheWaitingLists() => waiting.ShouldBe(0);
+
+        void ItShouldListItUnderNotRelevant()
+        {
+            summary.ShouldContain("Not relevant (1)");
+            listed.ShouldContain(QuarterHourApp.SeededCommitText);
+        }
+
+        void ItShouldGiveItBackToItsRowOnceRestored() => trayAfter.ShouldBe(0);
+
+        void ItShouldNotCrashOrLogErrors()
+        {
+            crashed.ShouldBeFalse();
+            errors.ShouldBeEmpty();
+        }
     }
 
-    private sealed record DayEntry(string Description, string Hours, int Chips);
-
-    /// <summary>The seeded entry as the seeded day's page shows it: its timesheet line, and the commits attached to it.</summary>
-    private async Task<DayEntry> ReadEntryAsync()
+    /// <summary>What the Timesheet lines tab says on every line: the descriptions are text boxes, except an entry's.</summary>
+    private static async Task<string> DescriptionsAsync(IPage page)
     {
-        IPage day = await app.OpenPageAsync();
-        await day.GotoAsync($"/day/{QuarterHourApp.SeededDay:yyyy-MM-dd}");
-        await day.WaitForInteractiveAsync();
-        await Assertions.Expect(day.Locator(".qh-entry-row")).ToHaveCountAsync(1);
-        int chips = await day.Locator(".qh-entry-row .qh-cand").CountAsync();
-        await day.GetByRole(AriaRole.Tab, new PageGetByRoleOptions { NameRegex = new System.Text.RegularExpressions.Regex("Timesheet lines") }).ClickAsync();
-        ILocator description = day.Locator(".qh-line-entry-description");
+        ILocator fields = page.Locator(".qh-line-description input, .qh-line-description textarea");
+        await Assertions.Expect(fields.First).ToBeVisibleAsync();
+        IReadOnlyList<string> boxes = await fields.EvaluateAllAsync<string[]>("boxes => boxes.map(box => box.value)");
+        return string.Join("\n", boxes.Concat(await page.Locator(".qh-line-entry-description").AllInnerTextsAsync()));
+    }
+
+    private sealed record DayLine(string Description, string Hours);
+
+    /// <summary>The seeded entry as the day's Timesheet lines tab shows it, and back on the Activities tab.</summary>
+    private static async Task<DayLine> ReadLineAsync(IPage page)
+    {
+        await ShowLinesAsync(page);
+        ILocator description = page.Locator(".qh-line-entry-description");
+        await Assertions.Expect(description).ToHaveCountAsync(1);
         string text = (await description.InnerTextAsync()).Trim();
-        string hours = await day.Locator(".qh-lines tbody tr").Filter(new LocatorFilterOptions { Has = description }).Locator(".qh-col-hours input").InputValueAsync();
-        await day.Context.CloseAsync();
-        return new DayEntry(text, hours, chips);
+        string hours = await page.Locator(".qh-lines tbody tr").Filter(new LocatorFilterOptions { Has = description }).Locator(".qh-col-hours input").InputValueAsync();
+        await ShowActivitiesAsync(page);
+        return new DayLine(text, hours);
     }
 }

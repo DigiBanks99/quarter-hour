@@ -37,7 +37,7 @@ Data lives in `%LOCALAPPDATA%\QuarterHour` (`config.json`, `journal.json`, cache
    read directly from their usual folders. Turn on **AgentsView** (`agentsview serve`) for everything else.
 4. **Mapping**: drag each meeting series / project onto a category (or "Not relevant"), or pull a line from its
    handle. Pin meetings that always happen somewhere (e.g. coffee runs at Client).
-5. **Overview → Day review → Export**: fix gaps and unmapped items, then download the .xlsx and upload it.
+5. **Overview → Day review → Export**: fix gaps and unmapped items, then download the .xlsx and upload it. On a day's page, each row lists the commits and pull requests that describe it, and a tray at the top holds those no session took: drag one onto a row, pick a row for it, or mark it not relevant.
 
 ## How time is counted
 
