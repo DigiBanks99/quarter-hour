@@ -62,10 +62,14 @@ internal static class Pages
     public static async Task AddManualEntryAsync(this IPage page, string category, string description)
     {
         ILocator form = page.Locator(".qh-manual");
-        await form.GetByLabel("Category").ClickAsync();
-        await page.GetByRole(AriaRole.Option, new PageGetByRoleOptions { Name = category }).First.ClickAsync();
-        await form.GetByLabel("Hours").FillAsync("1");
+        // Type first and pick the category last: the select's list closes only once the circuit has handled the pick,
+        // and so everything typed before it, so Add never reaches the app ahead of the description.
         await form.GetByLabel("Description").FillAsync(description);
+        await form.GetByLabel("Hours").FillAsync("1");
+        await form.GetByLabel("Category").ClickAsync();
+        ILocator option = page.GetByRole(AriaRole.Option, new PageGetByRoleOptions { Name = category }).First;
+        await option.ClickAsync();
+        await Assertions.Expect(option).ToBeHiddenAsync();
         await form.GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Add" }).ClickAsync();
         await Assertions.Expect(page.Locator(".qh-activities")).ToContainTextAsync(description);
     }
