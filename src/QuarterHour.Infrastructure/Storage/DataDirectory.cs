@@ -17,6 +17,7 @@ public sealed class DataDirectory
     public string JournalFile => Path.Combine(Root, "journal.json");
     public string CalendarDirectory => Path.Combine(Root, "calendar");
     public string TokenCacheFileName => "msal-token-cache.bin";
+    public string GraphFile => Path.Combine(Root, Storage.GraphFile.FileName);
 
     public static string DefaultRoot() =>
         Environment.GetEnvironmentVariable("QUARTERHOUR_DATA") is { Length: > 0 } fromEnvironment

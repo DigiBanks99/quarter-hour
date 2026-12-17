@@ -3,6 +3,7 @@ using QuarterHour.App;
 using QuarterHour.App.Components;
 
 WebApplicationBuilder builder = WebApplication.CreateBuilder(args);
+builder.Configuration.AddGraphFile();
 
 builder.AddServiceDefaults();
 
