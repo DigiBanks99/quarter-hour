@@ -1,0 +1,141 @@
+name: Release
+
+# Push a tag such as v0.1.0 (or v0.2.0-rc.1 for a pre-release) to build the downloads and publish a GitHub release.
+# A pull request that changes this workflow, or a manual run, builds and smoke-tests the downloads as workflow artifacts
+# without releasing anything.
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+    paths: [".github/workflows/release.yml"]
+  workflow_dispatch:
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+
+jobs:
+  build:
+    name: Build ${{ matrix.rid }}
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - rid: win-x64
+            os: windows-latest
+            executable: QuarterHour.exe
+          # Built on macOS so the SDK signs the executable (ad hoc), which Apple silicon requires before it runs.
+          - rid: osx-arm64
+            os: macos-latest
+            executable: QuarterHour
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-dotnet@v5
+        with:
+          global-json-file: global.json
+
+      - uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ runner.os }}-${{ hashFiles('Directory.Packages.props', '**/*.csproj') }}
+          restore-keys: nuget-${{ runner.os }}-
+
+      - name: Work out the version
+        id: version
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            version="${GITHUB_REF_NAME#v}"
+          else
+            version="0.0.0-ci.${GITHUB_RUN_NUMBER}"
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Publish
+        # One self-contained, compressed executable beside appsettings.json and wwwroot: no .NET install needed.
+        run: >
+          dotnet publish src/QuarterHour.App -c Release -r ${{ matrix.rid }} --self-contained
+          -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true
+          -p:DebugType=None -p:GenerateDocumentationFile=false -p:IsTransformWebConfigDisabled=true
+          -p:Version=${{ steps.version.outputs.version }}
+          -o dist/QuarterHour
+
+      - name: Leave out development settings
+        run: rm -f dist/QuarterHour/appsettings.Development.json
+
+      - name: Smoke test
+        # Start it from another folder, as a double-click or a Mac terminal would, and wait for the page.
+        env:
+          QUARTERHOUR_DATA: ${{ runner.temp }}/quarterhour-data
+          QuarterHour__OpenBrowser: "false"
+        run: |
+          app="$GITHUB_WORKSPACE/dist/QuarterHour/${{ matrix.executable }}"
+          cd "$RUNNER_TEMP"
+          "$app" > app.log 2>&1 &
+          pid=$!
+          for _ in $(seq 1 60); do
+            if curl -fsS -o /dev/null http://localhost:7711/; then up=1; break; fi
+            sleep 1
+          done
+          kill "$pid" 2>/dev/null || true
+          cat app.log
+          if [ -z "${up:-}" ]; then echo "::error::QuarterHour didn't answer on http://localhost:7711"; exit 1; fi
+
+      - name: Package
+        id: package
+        run: |
+          name="QuarterHour-${{ steps.version.outputs.version }}-${{ matrix.rid }}"
+          cd dist
+          if [[ "${{ matrix.rid }}" == win-* ]]; then
+            file="$name.zip"
+            pwsh -NoProfile -Command "Compress-Archive -Path QuarterHour -DestinationPath '$file'"
+          else
+            # tar keeps the executable bit, which a zip made here would lose.
+            file="$name.tar.gz"
+            tar -czf "$file" QuarterHour
+          fi
+          echo "file=dist/$file" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: QuarterHour-${{ matrix.rid }}
+          path: ${{ steps.package.outputs.file }}
+          if-no-files-found: error
+
+  release:
+    name: Publish the release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: downloads
+          merge-multiple: true
+
+      - name: Checksums
+        working-directory: downloads
+        run: sha256sum QuarterHour-* > SHA256SUMS.txt && cat SHA256SUMS.txt
+
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          prerelease=""
+          if [[ "$GITHUB_REF_NAME" == *-* ]]; then prerelease="--prerelease"; fi
+          gh release create "$GITHUB_REF_NAME" downloads/* --title "QuarterHour ${GITHUB_REF_NAME#v}" \
+            --generate-notes --verify-tag $prerelease

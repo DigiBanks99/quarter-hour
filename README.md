@@ -5,7 +5,29 @@ upload file the Timesheet system imports, laid out like its `TimesheetUpload.xls
 sheet with a `TimesheetEntry` table of Date, Project, Category, Hours, Minutes, Billable (Yes/No), Description,
 TicketNumber, Sentiment (Neutral/Happy/Sad) and WorkedFrom (Home/Entelect/Client/Other).
 
-## Run it
+## Install
+
+Download the build for your machine from [Releases](https://github.com/DigiBanks99/quarter-hour/releases); it needs
+no .NET install. Keep the folder together: the executable reads `appsettings.json` and `wwwroot` beside it.
+
+- **Windows (x64)**: unzip `QuarterHour-<version>-win-x64.zip` and run `QuarterHour\QuarterHour.exe`. The build
+  isn't signed, so SmartScreen may warn: **More info → Run anyway**.
+- **macOS (Apple silicon)**: unpack `QuarterHour-<version>-osx-arm64.tar.gz`, then in Terminal:
+
+  ```sh
+  xattr -dr com.apple.quarantine QuarterHour   # it isn't notarized, so Gatekeeper would block it
+  ./QuarterHour/QuarterHour
+  ```
+
+  Classic Outlook isn't available on a Mac: use Microsoft Graph or an .ics import for the calendar.
+
+It opens `http://localhost:7711` in your browser and runs until you close its window (or press Ctrl+C).
+
+To release, push a tag: `git tag v0.1.0 && git push origin v0.1.0`. `.github/workflows/release.yml` builds both
+downloads, starts each once as a smoke test and publishes a GitHub release with checksums. A tag with a hyphen
+(`v0.2.0-rc.1`) makes a pre-release.
+
+## Run it from source
 
 Needs the .NET 11 SDK.
 
@@ -23,7 +45,7 @@ dist/QuarterHour/QuarterHour.exe                # opens http://localhost:7711 in
 It listens on `http://localhost:7711` (`--urls http://localhost:<port>` to change it). Starting it again while it runs
 just opens the running one. Set `QuarterHour__OpenBrowser=false` to stop it opening the browser.
 
-Data lives in `%LOCALAPPDATA%\QuarterHour` (`config.json`, `journal.json`, cached calendars). Set
+Data lives in `%LOCALAPPDATA%\QuarterHour` on Windows and `~/Library/Application Support/QuarterHour` on macOS (`config.json`, `journal.json`, cached calendars). Set
 `QUARTERHOUR_DATA` to keep it elsewhere. **Settings → Data** downloads/imports the configuration to move it between machines.
 
 ## First-time setup
