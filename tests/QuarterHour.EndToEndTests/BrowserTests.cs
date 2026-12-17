@@ -196,6 +196,8 @@ public sealed class BrowserTests(QuarterHourApp app)
         await dialog.GetByLabel("Keep Fix filters", new LocatorGetByLabelOptions { Exact = false }).UncheckAsync();
         await dialog.GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Override description" }).ClickAsync();
         await dialog.GetByLabel("Override description").FillAsync("Search and docs for the portal");
+        // The preview shows the words once the circuit has them; saving before then would save without them.
+        await Assertions.Expect(dialog.Locator(".qh-entry-preview")).ToHaveTextAsync("Search and docs for the portal");
         await dialog.GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Save", Exact = true }).ClickAsync();
         await Assertions.Expect(dialog).ToHaveCountAsync(0);
 
@@ -544,9 +546,13 @@ public sealed class BrowserTests(QuarterHourApp app)
         int listedBlocks = await dialog.Locator("[data-session-block]").CountAsync();
         int editableInBlocks = await dialog.Locator("[data-session-blocks] input").CountAsync();
 
-        await dialog.GetByLabel("Category").ClickAsync();
-        await page.GetByRole(AriaRole.Option, new PageGetByRoleOptions { Name = "Development" }).First.ClickAsync();
+        // Type the minutes first and pick the category last: the select's list closes only once the circuit has handled
+        // the pick, and so the minutes before it, so Save never reaches the app ahead of them.
         await dialog.GetByLabel("Minutes (before rounding)").FillAsync("60");
+        await dialog.GetByLabel("Category").ClickAsync();
+        ILocator development = page.GetByRole(AriaRole.Option, new PageGetByRoleOptions { Name = "Development" }).First;
+        await development.ClickAsync();
+        await Assertions.Expect(development).ToBeHiddenAsync();
         await dialog.GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Save" }).ClickAsync();
         await Assertions.Expect(dialog).ToHaveCountAsync(0);
         await Assertions.Expect(row.Locator(".qh-num")).ToContainTextAsync("1h");
