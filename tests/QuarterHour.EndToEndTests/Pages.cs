@@ -16,6 +16,13 @@ internal static class Pages
         await page.WaitForLoadStateAsync(LoadState.NetworkIdle);
     }
 
+    /// <summary>
+    /// Waits for the day on show to be built: the first look at a period builds its timesheet (agent sessions, git
+    /// history), which can take a while when the tests run side by side.
+    /// </summary>
+    public static async Task WaitForDayAsync(this IPage page) =>
+        await Assertions.Expect(page.Locator("[data-day-bar]")).ToBeVisibleAsync(new() { Timeout = 60_000 });
+
     /// <summary>Moves the period switcher in the app bar to the month given, one month at a time.</summary>
     public static async Task ShowPeriodAsync(this IPage page, int year, int month)
     {
@@ -34,7 +41,7 @@ internal static class Pages
             await page.GetByRole(AriaRole.Button, new PageGetByRoleOptions { Name = button }).ClickAsync();
             try
             {
-                await Assertions.Expect(name).Not.ToHaveTextAsync(shown);
+                await Assertions.Expect(name).Not.ToHaveTextAsync(shown, new() { Timeout = 5_000 });
             }
             catch (PlaywrightException)
             {

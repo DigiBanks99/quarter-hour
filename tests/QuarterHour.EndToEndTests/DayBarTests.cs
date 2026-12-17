@@ -384,9 +384,7 @@ public sealed class DayBarTests(QuarterHourApp app)
         await page.ShowPeriodAsync(day.Year, day.Month);
         await page.GotoAsync($"/day/{day:yyyy-MM-dd}");
         await page.WaitForInteractiveAsync();
-        // The first look at a period builds its timesheet (agent sessions, git history), which can take a while when
-        // the tests run side by side.
-        await Assertions.Expect(page.Locator("[data-day-bar]")).ToBeVisibleAsync(new() { Timeout = 60_000 });
+        await page.WaitForDayAsync();
         if (day == QuarterHourApp.SeededBarDay)
         {
             await Assertions.Expect(page.Locator("[data-bar-segment]")).ToHaveCountAsync(5, new() { Timeout = 30_000 });
