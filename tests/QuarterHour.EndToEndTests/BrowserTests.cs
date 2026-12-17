@@ -405,6 +405,56 @@ public sealed class BrowserTests(QuarterHourApp app)
     }
 
     [Test]
+    [NotInParallel(TickDay)]
+    public async Task ALineBreakIsTypedAfterALinesOwnDescription()
+    {
+        IPage page = await OpenDayAsync($"{QuarterHourApp.SeededTickDay:yyyy-MM-dd}", 10);
+        await ShowLinesAsync(page);
+        ILocator box = page.Locator(".qh-line-description textarea").First;
+        ILocator undo = page.GetByRole(AriaRole.Button, new PageGetByRoleOptions { Name = "Undo my changes to this line" });
+        await Assertions.Expect(box).ToHaveValueAsync(new System.Text.RegularExpressions.Regex("^e2e-ticks: "));
+        await box.ClickAsync();
+        await box.PressAsync("Control+End");
+        await page.Keyboard.InsertTextAsync(" (paired)");
+        await page.Locator(".qh-line-category").First.ClickAsync();
+        await Assertions.Expect(undo).ToHaveCountAsync(1);
+        string own = await box.InputValueAsync();
+
+        await box.ClickAsync();
+        await box.PressAsync("Control+End");
+        await box.PressAsync("Enter");
+        // Watch the box while the pause saves it and the timesheet is rebuilt around it.
+        string[] seen = await page.EvaluateAsync<string[]>(
+            """
+            async () => {
+                const seen = new Set();
+                for (let tick = 0; tick < 150; tick++) {
+                    seen.add(document.querySelector('.qh-line-description textarea').value);
+                    await new Promise(resolve => setTimeout(resolve, 20));
+                }
+                return [...seen];
+            }
+            """);
+        await page.Keyboard.InsertTextAsync("Pair on the rounding");
+        await page.Locator(".qh-line-category").First.ClickAsync();
+        await Assertions.Expect(box).ToHaveValueAsync($"{own}\nPair on the rounding");
+        string saved = await box.InputValueAsync();
+
+        // Put the line back as the other test on the day expects to find it.
+        await undo.ClickAsync();
+        await Assertions.Expect(undo).ToHaveCountAsync(0);
+
+        await page.Context.CloseAsync();
+
+        ItShouldKeepTheLineBreakThroughThePause();
+        ItShouldSaveBothLines();
+
+        void ItShouldKeepTheLineBreakThroughThePause() => seen.ShouldBe([$"{own}\n"]);
+
+        void ItShouldSaveBothLines() => saved.ShouldBe("e2e-ticks: Add the totals; Bump the version; Fix the rounding (paired)\nPair on the rounding");
+    }
+
+    [Test]
     public async Task AnUngroupedActivityShowsNoWarning()
     {
         IPage page = await OpenDayAsync("2026-11-29");

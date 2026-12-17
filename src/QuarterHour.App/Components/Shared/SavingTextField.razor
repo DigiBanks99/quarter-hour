@@ -1,0 +1,82 @@
+@*
+    A text box that saves as you type, after a pause, and when you leave it. Each save rebuilds the timesheet, which
+    takes a moment, so the page re-renders with what was saved a while ago: while the box has focus those values are
+    ignored, so they can't overwrite what is being typed. A box emptied while typing is saved only when it is left.
+*@
+<div class="qh-saving-field @Class" @onfocusin="() => _editing = true" @onfocusout="OnFocusOutAsync">
+    <MudTextField T="string" Value="@_text" ValueChanged="OnValueChangedAsync" Label="@Label" Placeholder="@Placeholder"
+                  Variant="@Variant" Margin="Margin.Dense" DebounceInterval="@DebounceInterval"
+                  Lines="@Lines" MaxLines="@MaxLines" Sizing="@(MaxLines > 0 ? InputSizing.Auto : InputSizing.Fixed)"
+                  Adornment="@(AdornmentIcon is null ? Adornment.None : Adornment.Start)" AdornmentIcon="@AdornmentIcon" />
+</div>
+
+@code {
+    [Parameter] public string? Value { get; set; }
+
+    /// <summary>Called with what was typed: after a pause, or when the box is left.</summary>
+    [Parameter] public EventCallback<string?> ValueChanged { get; set; }
+
+    [Parameter] public string? Label { get; set; }
+    [Parameter] public string? Placeholder { get; set; }
+    [Parameter] public string? AdornmentIcon { get; set; }
+    [Parameter] public Variant Variant { get; set; } = Variant.Text;
+    [Parameter] public int DebounceInterval { get; set; } = 800;
+    [Parameter] public string? Class { get; set; }
+
+    /// <summary>The lines shown at first.</summary>
+    [Parameter] public int Lines { get; set; } = 1;
+
+    /// <summary>The lines the box grows to as text wraps or breaks; 0 keeps it at <see cref="Lines"/>.</summary>
+    [Parameter] public int MaxLines { get; set; }
+
+    private string? _text;
+    private string? _received;
+    private string? _saved;
+    private bool _editing;
+    private bool _initialised;
+
+    protected override void OnParametersSet()
+    {
+        // Only a value that changed is taken, and not while typing: a re-render with what was saved before must not undo what was typed since.
+        if (!_initialised || (!_editing && !string.Equals(Value, _received, StringComparison.Ordinal)))
+        {
+            _text = Value;
+            _saved = Value;
+        }
+
+        _received = Value;
+        _initialised = true;
+    }
+
+    private async Task OnValueChangedAsync(string? value)
+    {
+        _text = value;
+        if (_editing && string.IsNullOrWhiteSpace(value))
+        {
+            return;
+        }
+
+        await SaveAsync(value);
+    }
+
+    private async Task OnFocusOutAsync()
+    {
+        _editing = false;
+        if (string.IsNullOrWhiteSpace(_text))
+        {
+            await SaveAsync(_text);
+            _text = Value;
+        }
+    }
+
+    private async Task SaveAsync(string? value)
+    {
+        if (string.Equals(value, _saved, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        _saved = value;
+        await ValueChanged.InvokeAsync(value);
+    }
+}
