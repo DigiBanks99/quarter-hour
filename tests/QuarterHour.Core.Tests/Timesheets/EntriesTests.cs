@@ -420,6 +420,29 @@ public sealed class EntriesTests
     }
 
     [Test]
+    public void ASessionWithUntickedCommitsIsGroupedIntoAnEntry()
+    {
+        Activity search = TestData.AgentBlock("s1", "portal", At(9), 60, title: "Search session") with
+        {
+            Commits = [Commit("a1", "feat(search): add the search box"), Commit("a2", "chore: bump the version")],
+        };
+        string review = Manual("w1", At(11), 30, DefaultWorkspace.ClientDevelopment, "Review the design");
+        Group("e1", search.Id, review);
+        _journal.Overrides[search.Id].Unticked = ["Bump the version"];
+
+        PeriodTimesheet sheet = Build(search);
+        IReadOnlyList<EntryTitle> titles = TimesheetBuilder.EntryTitles(sheet.Activities.Where(item => item.EntryId == "e1"));
+
+        ItShouldOfferEveryCommitToTick();
+        ItShouldSayWhatTheEntryTicks();
+
+        void ItShouldOfferEveryCommitToTick() => titles.Select(title => title.Key).ShouldBe(
+            ["portal: Add the search box", "portal: Bump the version", "Review the design"]);
+
+        void ItShouldSayWhatTheEntryTicks() => sheet.Lines.Single().Description.ShouldBe("portal: Add the search box; Bump the version\nReview the design");
+    }
+
+    [Test]
     public void TheEntryEditorPreviewsTheTickedTitles()
     {
         Activity search = TestData.AgentBlock("s1", "portal", At(9), 40, title: "Wire up search");

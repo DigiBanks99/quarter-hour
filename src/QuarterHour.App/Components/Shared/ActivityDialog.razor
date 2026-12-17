@@ -50,7 +50,64 @@
                 }
                 <CategorySelect @bind-Value="_categoryId" Label="Category" NullText="@AutomaticCategory" />
                 <LocationSelect @bind-Value="_location" Label="Location" NullText="@($"Automatic ({Item.Location.Name}, {Ui.OriginLabel(Item.Location.Origin)})")" />
-                <MudTextField T="string" @bind-Value="_description" Label="Description" Placeholder="@Item.Description" Variant="Variant.Outlined" Margin="Margin.Dense" Clearable="true" />
+                @if (Messages.Count > 1)
+                {
+                    <div data-session-messages>
+                        <MudText Typo="Typo.body2" Class="qh-muted mb-2">
+                            Tick the messages the description should keep. The session's time still counts in full.
+                        </MudText>
+                        <div class="qh-entry-checklist">
+                            <div class="qh-entry-check-group">
+                                <span>@Item.Activity.GroupLabel</span>
+                                <MudButton Variant="Variant.Text" Size="Size.Small" OnClick="() => SetAll(_unticked.Count > 0)">@(_unticked.Count > 0 ? "Tick all" : "Untick all")</MudButton>
+                            </div>
+                            @foreach ((string message, bool isPullRequest) in Messages)
+                            {
+                                bool ticked = !_unticked.Contains(message);
+                                <div class="qh-entry-check @(ticked ? "" : "qh-unticked")" @onclick="() => Toggle(message)" data-session-message>
+                                    <span @onclick:stopPropagation="true">
+                                        <MudCheckBox T="bool" Value="@ticked" ValueChanged="_ => Toggle(message)" Size="Size.Small" Dense="true" aria-label="@($"Keep {message}")" />
+                                    </span>
+                                    <span class="qh-entry-check-title">
+                                        <MudIcon Icon="@(isPullRequest ? Icons.Material.Outlined.MergeType : Icons.Material.Outlined.Commit)" Size="Size.Small" />
+                                        @message
+                                    </span>
+                                    <span class="qh-nowrap qh-muted qh-entry-check-from">@(isPullRequest ? "pull request" : "commit")</span>
+                                    <span></span>
+                                </div>
+                            }
+                        </div>
+                        @if (Messages.All(message => _unticked.Contains(message.Text)))
+                        {
+                            <MudText Typo="Typo.caption" Class="qh-warn-text">Nothing is ticked, so every message is used.</MudText>
+                        }
+                        <div class="qh-entry-preview-head">
+                            <MudText Typo="Typo.subtitle2">This session says</MudText>
+                        </div>
+                        <div class="qh-entry-preview" data-session-preview>@Preview</div>
+                    </div>
+                }
+                @if (Messages.Count > 1 && !_overriding)
+                {
+                    <div>
+                        <MudButton Variant="Variant.Text" Size="Size.Small" StartIcon="@Icons.Material.Outlined.EditNote" OnClick="StartOverride">Override description</MudButton>
+                    </div>
+                }
+                else
+                {
+                    <div>
+                        @if (Messages.Count > 1)
+                        {
+                            <div class="qh-entry-preview-head mt-0">
+                                <MudText Typo="Typo.subtitle2">Override description</MudText>
+                                <MudButton Variant="Variant.Text" Size="Size.Small" OnClick="StopOverride">Use the ticked messages</MudButton>
+                            </div>
+                        }
+                        <MudTextField T="string" @bind-Value="_description" Immediate="true" Label="@(Messages.Count > 1 ? null : "Description")" Placeholder="@Generated"
+                                      Variant="Variant.Outlined" Margin="Margin.Dense" Lines="2" MaxLines="10" Sizing="InputSizing.Auto" Clearable="true"
+                                      AutoFocus="@(Messages.Count > 1)" aria-label="Description" data-activity-description />
+                    </div>
+                }
                 <MudNumericField T="int?" @bind-Value="_minutes" Label="Minutes (before rounding)" Placeholder="@(((int)_row.Counted.TotalMinutes).ToString(CultureInfo.InvariantCulture))"
                                  Variant="Variant.Outlined" Margin="Margin.Dense" Min="0" Max="1440" Clearable="true"
                                  HelperText="@(_row.IsFolded ? "Shared across the blocks by their measured time. Leave empty to use the measured time." : "Leave empty to use the measured time.")" />
@@ -98,6 +155,24 @@
     private string? _description;
     private int? _minutes;
 
+    /// <summary>The session's pull request titles and commit subjects (when it has some), which can be ticked or unticked.</summary>
+    private IReadOnlyList<(string Text, bool IsPullRequest)> Messages { get; set; } = [];
+
+    private readonly HashSet<string> _unticked = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Whether the user writes the description: always, unless there are messages to tick.</summary>
+    private bool _overriding = true;
+
+    /// <summary>What the session says without the user's own words: its ticked messages, or what a rule or the activity says.</summary>
+    private string Generated => Messages.Count > 1
+        ? string.Join("; ", _row.Blocks
+            .SelectMany(block => AgentWork.Parts(block.Activity, _unticked.Count < Messages.Count ? _unticked : null))
+            .Where(part => !string.Equals(part, Item.Activity.GroupLabel, StringComparison.OrdinalIgnoreCase))
+            .Distinct(StringComparer.OrdinalIgnoreCase))
+        : Item.Override?.Description is null ? Item.Description : "";
+
+    private string Preview => _overriding && !string.IsNullOrWhiteSpace(_description) ? _description.Trim() : Generated;
+
     private string ProjectLabel(string? key) =>
         key is null or AutomaticProject ? "Automatic" : Projects.FirstOrDefault(project => project.Key == key).Label ?? key;
 
@@ -114,12 +189,59 @@
         _categoryId = current?.CategoryId;
         _location = current?.Location;
         _description = current?.Description;
+        if (Item.Activity.Source == ActivitySource.Agent && Item.EntryId is null)
+        {
+            HashSet<string> seen = new(StringComparer.OrdinalIgnoreCase);
+            Messages = _row.Blocks
+                .SelectMany(block => AgentWork.PullRequests(block.Activity).Select(text => (Text: text, IsPullRequest: true))
+                    .Concat(AgentWork.Commits(block.Activity).Select(text => (Text: text, IsPullRequest: false))))
+                .Where(message => seen.Add(message.Text))
+                .ToList();
+            if (Messages.Count > 1)
+            {
+                _unticked.UnionWith((current?.Unticked ?? []).Where(key => Messages.Any(message => string.Equals(message.Text, key, StringComparison.OrdinalIgnoreCase))));
+                _overriding = !string.IsNullOrWhiteSpace(_description);
+            }
+        }
         _countedAs = Item.Activity.SessionId is { Length: > 0 } sessionId ? Workspace.Journal.CountedAs.GetValueOrDefault(sessionId) : null;
         _minutes = _row.Blocks.All(block => block.Override?.Minutes is not null) ? _row.Blocks.Sum(block => block.Override!.Minutes) : null;
     }
 
+    private void Toggle(string message)
+    {
+        if (!_unticked.Remove(message))
+        {
+            _unticked.Add(message);
+        }
+    }
+
+    private void SetAll(bool ticked)
+    {
+        _unticked.Clear();
+        if (!ticked)
+        {
+            _unticked.UnionWith(Messages.Select(message => message.Text));
+        }
+    }
+
+    private void StartOverride()
+    {
+        _overriding = true;
+        _description = string.IsNullOrWhiteSpace(_description) ? Generated : _description;
+    }
+
+    private void StopOverride()
+    {
+        _overriding = false;
+        _description = null;
+    }
+
     private void Save()
     {
+        // Words left exactly as the ticked messages say them aren't the user's own: keep following the ticks.
+        string? description = !_overriding || string.IsNullOrWhiteSpace(_description) || (Messages.Count > 1 && _description.Trim() == Generated) ? null : _description.Trim();
+        // With nothing ticked every message is used, which is the same as nothing unticked.
+        List<string>? unticked = Messages.Count > 1 && _unticked.Count > 0 && _unticked.Count < Messages.Count ? [.. _unticked] : null;
         int?[] minutes = SessionRows.Share(_excluded ? null : _minutes, _row.Blocks.Select(block => block.Raw).ToList());
         Workspace.UpdateJournal(journal =>
         {
@@ -144,7 +266,8 @@
                     Excluded = _excluded ? true : blockWasLeftOut && _categoryId is not null ? false : null,
                     CategoryId = _excluded ? null : _categoryId,
                     Location = _excluded ? null : _location,
-                    Description = _excluded || string.IsNullOrWhiteSpace(_description) ? null : _description.Trim(),
+                    Description = _excluded ? null : description,
+                    Unticked = _excluded ? null : unticked,
                     Minutes = minutes[index],
                     Entry = block.Override?.Entry,
                 };

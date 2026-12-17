@@ -72,7 +72,16 @@ public sealed class QuarterHourApp : IAsyncInitializer, IAsyncDisposable
     /// </summary>
     public static readonly DateOnly SeededBarDay = new(2026, 10, 20);
 
-    /// <summary>The Wednesday after it, with nothing on it.</summary>
+    /// <summary>
+    /// A Tuesday in October with one Development session (09:00–10:00 local) in the "e2e-ticks" repository, which made
+    /// the three commits <see cref="TickCommits"/> during it.
+    /// </summary>
+    public static readonly DateOnly SeededTickDay = new(2026, 10, 27);
+
+    /// <summary>The tick day's commit subjects, as the timesheet words them.</summary>
+    public static readonly string[] TickCommits = ["Add the totals", "Bump the version", "Fix the rounding"];
+
+    /// <summary>The Wednesday after the bar's day, with nothing on it.</summary>
     public static readonly DateOnly SeededEmptyBarDay = new(2026, 10, 21);
 
     /// <summary>The Saturday after it, with nothing on it.</summary>
@@ -205,6 +214,7 @@ public sealed class QuarterHourApp : IAsyncInitializer, IAsyncDisposable
             "2026-10-20T06:00", "2026-10-20T06:10", "2026-10-20T06:40", "2026-10-20T06:50");
         WriteSession(projectDirectory, "e2e-bar-two", Path.Combine(_dataDirectory, "repositories", "e2e-bar"), "2026-10-20T12:00", "2026-10-20T12:10");
         SeedBarMeeting();
+        SeedTickSession(projectDirectory);
 
         // A session in a folder that isn't the portal repository: it can't take the portal's commits by time, so they stay orphans.
         WriteSession(projectDirectory, "e2e-notes", Path.Combine(_dataDirectory, "repositories", "e2e-notes"), "2026-09-24T07:00", "2026-09-24T07:10");
@@ -241,6 +251,7 @@ public sealed class QuarterHourApp : IAsyncInitializer, IAsyncDisposable
         // Only the morning block of the split session is in the entry; the day's page merges the rest in.
         journal.Overrides["agent:claude-code:e2e-split:20261014T090000"] = new ActivityOverride { Entry = "e2e-split-entry" };
         SeedAwayChoice(journal);
+        journal.Overrides["agent:claude-code:e2e-ticks:20261027T090000"] = new ActivityOverride { CategoryId = DefaultWorkspace.ClientDevelopment };
         store.SaveJournal(journal);
     }
 
@@ -281,6 +292,27 @@ public sealed class QuarterHourApp : IAsyncInitializer, IAsyncDisposable
         _awayCommit = GitOutput(client, "rev-parse", "HEAD");
         WriteSession(projectDirectory, "e2e-away", Path.Combine(_dataDirectory, "repositories", "e2e-home"), "2026-10-15T07:00", "2026-10-15T07:05");
         WriteSession(projectDirectory, "e2e-client-session", client, "2026-10-15T12:00", "2026-10-15T12:05");
+    }
+
+    /// <summary>The tick day's session, in a repository where it made three commits.</summary>
+    private void SeedTickSession(string projectDirectory)
+    {
+        string repository = Path.Combine(_dataDirectory, "repositories", "e2e-ticks");
+        Directory.CreateDirectory(repository);
+        Git(repository, [], "init", "--quiet");
+        Git(repository, [], "config", "user.email", "e2e@example.com");
+        Git(repository, [], "config", "user.name", "E2E");
+        foreach ((string date, string subject) in new[]
+        {
+            ("2026-10-27T07:15:00Z", "feat: add the totals"),
+            ("2026-10-27T07:30:00Z", "chore: bump the version"),
+            ("2026-10-27T07:45:00Z", "fix: fix the rounding"),
+        })
+        {
+            Git(repository, new() { ["GIT_AUTHOR_DATE"] = date, ["GIT_COMMITTER_DATE"] = date }, "commit", "--allow-empty", "--quiet", "-m", subject);
+        }
+
+        WriteSession(projectDirectory, "e2e-ticks", repository, "2026-10-27T07:00", "2026-10-27T07:20", "2026-10-27T07:40", "2026-10-27T08:00");
     }
 
     /// <summary>Attaches the away session's only commit to its block, which is what makes it count as "e2e-client".</summary>

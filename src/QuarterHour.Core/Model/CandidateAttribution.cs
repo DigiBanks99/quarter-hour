@@ -339,7 +339,25 @@ public static class AgentWork
         return parts.Count > 0 ? parts : [activity.Title];
     }
 
-    public static string Describe(Activity activity) => string.Join("; ", Parts(activity));
+    /// <summary>
+    /// What the block says, leaving out the messages the user unticked on its session. A block whose every message is
+    /// unticked says nothing: the session's other blocks say what it did.
+    /// </summary>
+    public static IReadOnlyList<string> Parts(Activity activity, IEnumerable<string>? unticked)
+    {
+        IReadOnlyList<string> parts = Parts(activity);
+        if (unticked is null)
+        {
+            return parts;
+        }
+
+        HashSet<string> left = new(unticked, StringComparer.OrdinalIgnoreCase);
+        return parts.Where(part => !left.Contains(part)).ToList();
+    }
+
+    /// <summary>What the block says on its own: its ticked messages, or its session's title when none is ticked.</summary>
+    public static string Describe(Activity activity, IEnumerable<string>? unticked = null) =>
+        Parts(activity, unticked) is { Count: > 0 } parts ? string.Join("; ", parts) : activity.Title;
 
     /// <summary>A description with the pull requests and commits attached to the activity said after it.</summary>
     public static string Extend(string description, Activity activity) =>

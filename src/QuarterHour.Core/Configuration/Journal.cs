@@ -131,6 +131,14 @@ public sealed class ActivityOverride
     public string? Location { get; set; }
     public string? Description { get; set; }
 
+    /// <summary>
+    /// The pull request titles and commit subjects of agent work its description leaves out (see
+    /// <see cref="Model.AgentWork.Parts(Model.Activity, IEnumerable{string}?)"/>), kept on every block of its session.
+    /// Null when every one is said; never all of them, since a session with nothing ticked says everything. An entry
+    /// the activity is grouped into keeps its own (<see cref="EntryOverride.Unticked"/>).
+    /// </summary>
+    public List<string>? Unticked { get; set; }
+
     /// <summary>Replaces the measured minutes (before rounding).</summary>
     public int? Minutes { get; set; }
 
@@ -141,7 +149,7 @@ public sealed class ActivityOverride
     /// </summary>
     public string? Entry { get; set; }
 
-    public bool IsEmpty => Excluded is null && CategoryId is null && Location is null && Description is null && Minutes is null && Entry is null;
+    public bool IsEmpty => Excluded is null && CategoryId is null && Location is null && Description is null && Unticked is not { Count: > 0 } && Minutes is null && Entry is null;
 }
 
 public sealed class DayOverride
