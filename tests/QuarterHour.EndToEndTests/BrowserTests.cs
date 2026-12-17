@@ -175,12 +175,7 @@ public sealed class BrowserTests(QuarterHourApp app)
     [Test]
     public async Task AnEntrysDescriptionIsOverriddenWithATitleUnticked()
     {
-        IPage page = await app.OpenPageAsync();
-        await page.GotoAsync("/settings");
-        await page.WaitForInteractiveAsync();
-        await page.ShowPeriodAsync(2026, 11);
-        await page.GotoAsync("/day/2026-11-08");
-        await page.WaitForInteractiveAsync();
+        IPage page = await OpenDayAsync("2026-11-08");
 
         foreach (string title in new[] { "Wire up search", "Fix filters", "Write the docs" })
         {
@@ -735,6 +730,7 @@ public sealed class BrowserTests(QuarterHourApp app)
         await page.ShowPeriodAsync(2026, month);
         await page.GotoAsync($"/day/{day}");
         await page.WaitForInteractiveAsync();
+        await page.WaitForDayAsync();
         return page;
     }
 

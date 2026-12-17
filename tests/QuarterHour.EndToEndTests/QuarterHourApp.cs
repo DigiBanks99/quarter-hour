@@ -130,6 +130,10 @@ public sealed class QuarterHourApp : IAsyncInitializer, IAsyncDisposable
         await _app.Services.GetRequiredService<ResourceNotificationService>().WaitForResourceHealthyAsync("app", timeout.Token);
         BaseAddress = _app.GetEndpoint("app", "https");
 
+        // Every change in the app rebuilds the timesheets of every open page, one build at a time, and a period's first
+        // build reads its sessions and git history: with the tests running side by side, a page can take well over
+        // Playwright's five seconds to show the outcome of a click. Wait as long for an outcome as for an action.
+        Assertions.SetDefaultExpectTimeout(30_000);
         _playwright = await Playwright.CreateAsync();
         _browser = await _playwright.Chromium.LaunchAsync(new BrowserTypeLaunchOptions { Headless = true });
     }
