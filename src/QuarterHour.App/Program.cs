@@ -4,6 +4,7 @@ using QuarterHour.App.Components;
 
 WebApplicationBuilder builder = WebApplication.CreateBuilder(args);
 builder.Configuration.AddGraphFile();
+builder.UseDefaultUrlUnlessSet();
 
 builder.AddServiceDefaults();
 
@@ -28,4 +29,4 @@ app.MapRazorComponents<App>()
 app.MapQuarterHourEndpoints();
 app.MapDefaultEndpoints();
 
-app.Run();
+app.RunAndOpen();

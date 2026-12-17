@@ -7,7 +7,7 @@ TicketNumber, Sentiment (Neutral/Happy/Sad) and WorkedFrom (Home/Entelect/Client
 
 ## Run it
 
-Needs the .NET 10 SDK.
+Needs the .NET 11 SDK.
 
 ```powershell
 aspire start
@@ -16,9 +16,12 @@ aspire start
 To take it to a machine without the SDK, publish a self-contained build and copy the folder:
 
 ```powershell
-dotnet publish src/QuarterHour.App -c Release -r win-x64 --self-contained -o dist/QuarterHour
-dist/QuarterHour/QuarterHour.exe                # opens the browser itself
+dotnet publish src/QuarterHour.App -c Release -r win-x64 --self-contained -p:PublishSingleFile=true -o dist/QuarterHour
+dist/QuarterHour/QuarterHour.exe                # opens http://localhost:7711 in the browser
 ```
+
+It listens on `http://localhost:7711` (`--urls http://localhost:<port>` to change it). Starting it again while it runs
+just opens the running one. Set `QuarterHour__OpenBrowser=false` to stop it opening the browser.
 
 Data lives in `%LOCALAPPDATA%\QuarterHour` (`config.json`, `journal.json`, cached calendars). Set
 `QUARTERHOUR_DATA` to keep it elsewhere. **Settings → Data** downloads/imports the configuration to move it between machines.
