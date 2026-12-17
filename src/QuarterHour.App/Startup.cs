@@ -11,6 +11,17 @@ namespace QuarterHour.App;
 public static class Startup
 {
     /// <summary>
+    /// Where appsettings.json and wwwroot are: next to the executable, outside development. ASP.NET Core looks in the
+    /// current directory, which for a published build is wherever it was started from (a Mac starts it in the home
+    /// folder), so it would miss its settings and static files. Development keeps the project folder.
+    /// </summary>
+    public static string? ContentRoot()
+    {
+        string? environment = Environment.GetEnvironmentVariable("ASPNETCORE_ENVIRONMENT") ?? Environment.GetEnvironmentVariable("DOTNET_ENVIRONMENT");
+        return string.Equals(environment, Environments.Development, StringComparison.OrdinalIgnoreCase) ? null : AppContext.BaseDirectory;
+    }
+
+    /// <summary>
     /// Adds <c>graph.json</c> from the data directory as the lowest-priority configuration, so environment variables
     /// (such as those the AppHost injects) and appsettings still win, and Settings → Calendar wins over all of them.
     /// </summary>

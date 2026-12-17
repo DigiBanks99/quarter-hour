@@ -2,7 +2,11 @@ using MudBlazor.Services;
 using QuarterHour.App;
 using QuarterHour.App.Components;
 
-WebApplicationBuilder builder = WebApplication.CreateBuilder(args);
+WebApplicationBuilder builder = WebApplication.CreateBuilder(new WebApplicationOptions
+{
+    Args = args,
+    ContentRootPath = Startup.ContentRoot(),
+});
 builder.Configuration.AddGraphFile();
 builder.UseDefaultUrlUnlessSet();
 
