@@ -30,4 +30,8 @@
     <PackageVersion Include="TUnit.Core" Version="1.83.0" />
     <PackageVersion Include="TUnit.Engine" Version="1.83.0" />
   </ItemGroup>
+  <ItemGroup>
+    <!-- Every project's version comes from version.json and the commits since it changed. -->
+    <GlobalPackageReference Include="Nerdbank.GitVersioning" Version="3.10.94" />
+  </ItemGroup>
 </Project>
