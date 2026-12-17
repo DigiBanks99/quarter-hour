@@ -60,8 +60,8 @@ else
             <LocationSelect Value="@dayOverride?.Location" ValueChanged="SetDayLocation" Label="Where I worked"
                             NullText="@($"{AutomaticDayLocation(day)} ({(day.Location.Origin == LocationOrigin.DayOverride ? "schedule/default" : Ui.OriginLabel(day.Location.Origin))})")" />
         </div>
-        <MudTextField T="string" Value="@dayOverride?.Note" ValueChanged="SetNote" Label="Note for the day" Variant="Variant.Outlined" Margin="Margin.Dense"
-                      DebounceInterval="600" Class="flex-grow-1" Placeholder="e.g. Client workshop in Rosebank" />
+        <SavingTextField Value="@dayOverride?.Note" ValueChanged="SetNote" Label="Note for the day" Variant="Variant.Outlined" Lines="1" MaxLines="4"
+                         DebounceInterval="600" Class="flex-grow-1" Placeholder="e.g. Client workshop in Rosebank" />
         @if (!day.IsFuture && day.MissingMinutes > 0)
         {
             <div class="qh-fill">
@@ -276,7 +276,7 @@ else
                                     <tbody>
                                         @foreach (TimesheetLine line in lines)
                                         {
-                                            <tr class="@(line.Minutes == 0 ? "qh-muted" : "")">
+                                            <tr class="@(line.Minutes == 0 ? "qh-muted" : "")" @key="line.Id">
                                                 <td class="qh-line-category"><CategoryLabel Category="CategoryOf(line.CategoryId)" ShowBillable="true" /></td>
                                                 <td class="qh-num qh-col-hours">
                                                     <MudNumericField T="decimal" Value="@((decimal)line.Minutes / 60)" ValueChanged="value => SetLine(line, change => change.Minutes = (int)Math.Round(value * 60))"
@@ -296,9 +296,8 @@ else
                                                     }
                                                     else
                                                     {
-                                                        <MudTextField T="string" Value="@line.Description" ValueChanged="value => SetLine(line, change => change.Description = Changed(value, line.Description))"
-                                                                      Variant="Variant.Text" Margin="Margin.Dense" Lines="1" MaxLines="6" Sizing="InputSizing.Auto" DebounceInterval="800"
-                                                                      Adornment="Adornment.Start" AdornmentIcon="@Ui.SourceIcon(line.Source)" />
+                                                        <SavingTextField Value="@line.Description" ValueChanged="value => SetLine(line, change => change.Description = Changed(value, line))"
+                                                                         Lines="1" MaxLines="6" AdornmentIcon="@Ui.SourceIcon(line.Source)" />
                                                     }
                                                 </td>
                                                 <td class="qh-nowrap"><MudIcon Icon="@Ui.LocationIcon(line.Location)" Size="Size.Small" Style="vertical-align:middle" /> @line.Location</td>
@@ -312,8 +311,7 @@ else
                                                     </MudSelect>
                                                 </td>
                                                 <td class="qh-col-ticket">
-                                                    <MudTextField T="string" Value="@line.Ticket" ValueChanged="value => SetLine(line, change => change.Ticket = string.IsNullOrWhiteSpace(value) ? null : value)"
-                                                                  Variant="Variant.Text" Margin="Margin.Dense" DebounceInterval="800" Placeholder="—" />
+                                                    <SavingTextField Value="@line.Ticket" ValueChanged="value => SetLine(line, change => change.Ticket = string.IsNullOrWhiteSpace(value) ? null : value)" Placeholder="—" />
                                                 </td>
                                                 <td class="qh-num qh-muted qh-nowrap">
                                                     @Ui.Duration(line.Raw)
@@ -338,7 +336,7 @@ else
                                                     @if (line.Override is not null)
                                                     {
                                                         <MudTooltip Text="Undo my changes to this line">
-                                                            <MudIconButton Icon="@Icons.Material.Outlined.Undo" Size="Size.Small" OnClick="() => ResetLine(line)" />
+                                                            <MudIconButton Icon="@Icons.Material.Outlined.Undo" Size="Size.Small" OnClick="() => ResetLine(line)" aria-label="Undo my changes to this line" />
                                                         </MudTooltip>
                                                     }
                                                 </td>
@@ -1005,9 +1003,12 @@ else
         _self?.Dispose();
     }
 
-    /// <summary>Only keep a description the user actually changed.</summary>
-    private static string? Changed(string? value, string current) =>
-        string.IsNullOrWhiteSpace(value) || value.Trim() == current.Trim() ? null : value.Trim();
+    /// <summary>
+    /// The line's own description after an edit: null for an empty box, the user's words when they changed it, and the
+    /// description it already had when the edit only added space around it, such as a line break about to be typed on.
+    /// </summary>
+    private static string? Changed(string? value, TimesheetLine line) =>
+        string.IsNullOrWhiteSpace(value) ? null : value.Trim() == line.Description.Trim() ? line.Override?.Description : value.Trim();
 
     private void SetDayLocation(string? location) => Workspace.UpdateJournal(journal =>
     {
