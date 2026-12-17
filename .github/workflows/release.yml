@@ -1,15 +1,18 @@
 name: Release
 
-# Push a tag such as v0.1.0 (or v0.2.0-rc.1 for a pre-release) to build the downloads and publish a GitHub release.
-# A pull request that changes this workflow, or a manual run, builds and smoke-tests the downloads as workflow artifacts
-# without releasing anything.
+# Every push to main is a release: Nerdbank.GitVersioning numbers it from version.json and the commits since it
+# changed (0.1.41, 0.1.42, ...). The unit and integration tests must pass and each download must start before anything
+# is published. A pull request that changes this workflow, or a manual run on another branch, builds and smoke-tests
+# the downloads as workflow artifacts without releasing anything.
 on:
   push:
-    tags: ["v*"]
+    branches: [main]
+    paths-ignore: ["**.md", "docs/**"]
   pull_request:
-    paths: [".github/workflows/release.yml"]
+    paths: [".github/workflows/release.yml", "version.json"]
   workflow_dispatch:
 
+# Releases go out one at a time, in order.
 concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
@@ -22,8 +25,61 @@ env:
   DOTNET_CLI_TELEMETRY_OPTOUT: true
 
 jobs:
+  version:
+    name: Work out the version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.nbgv.outputs.version }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-dotnet@v5
+        with:
+          global-json-file: global.json
+
+      - name: nbgv
+        id: nbgv
+        run: |
+          dotnet tool restore
+          version="$(dotnet nbgv get-version --variable SemVer2)"
+          echo "QuarterHour $version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  test:
+    name: Unit and integration tests
+    # The integration tests use Windows paths; the end-to-end tests stay in CI.
+    runs-on: windows-latest
+    env:
+      BUILD_ARGS: -c Release -p:AspireUseCliBundle=false
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-dotnet@v5
+        with:
+          global-json-file: global.json
+
+      - uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ runner.os }}-${{ hashFiles('Directory.Packages.props', '**/*.csproj') }}
+          restore-keys: nuget-${{ runner.os }}-
+
+      - name: Build
+        run: dotnet build QuarterHour.slnx ${{ env.BUILD_ARGS }}
+
+      - name: Unit tests
+        run: dotnet test --project tests/QuarterHour.Core.Tests ${{ env.BUILD_ARGS }} --no-build
+
+      - name: Integration tests
+        run: dotnet test --project tests/QuarterHour.IntegrationTests ${{ env.BUILD_ARGS }} --no-build
+
   build:
     name: Build ${{ matrix.rid }}
+    needs: [version, test]
     strategy:
       fail-fast: true
       matrix:
@@ -41,6 +97,8 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
 
       - uses: actions/setup-dotnet@v5
         with:
@@ -52,23 +110,13 @@ jobs:
           key: nuget-${{ runner.os }}-${{ hashFiles('Directory.Packages.props', '**/*.csproj') }}
           restore-keys: nuget-${{ runner.os }}-
 
-      - name: Work out the version
-        id: version
-        run: |
-          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
-            version="${GITHUB_REF_NAME#v}"
-          else
-            version="0.0.0-ci.${GITHUB_RUN_NUMBER}"
-          fi
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-
       - name: Publish
-        # One self-contained, compressed executable beside appsettings.json and wwwroot: no .NET install needed.
+        # One self-contained, compressed executable beside appsettings.json and wwwroot: no .NET install needed. The
+        # version comes from Nerdbank.GitVersioning.
         run: >
           dotnet publish src/QuarterHour.App -c Release -r ${{ matrix.rid }} --self-contained
           -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true
           -p:DebugType=None -p:GenerateDocumentationFile=false -p:IsTransformWebConfigDisabled=true
-          -p:Version=${{ steps.version.outputs.version }}
           -o dist/QuarterHour
 
       - name: Leave out development settings
@@ -95,7 +143,7 @@ jobs:
       - name: Package
         id: package
         run: |
-          name="QuarterHour-${{ steps.version.outputs.version }}-${{ matrix.rid }}"
+          name="QuarterHour-${{ needs.version.outputs.version }}-${{ matrix.rid }}"
           cd dist
           if [[ "${{ matrix.rid }}" == win-* ]]; then
             file="$name.zip"
@@ -115,8 +163,8 @@ jobs:
 
   release:
     name: Publish the release
-    needs: build
-    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [version, build]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -134,8 +182,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.version.outputs.version }}
         run: |
-          prerelease=""
-          if [[ "$GITHUB_REF_NAME" == *-* ]]; then prerelease="--prerelease"; fi
-          gh release create "$GITHUB_REF_NAME" downloads/* --title "QuarterHour ${GITHUB_REF_NAME#v}" \
-            --generate-notes --verify-tag $prerelease
+          tag="v$VERSION"
+          if gh release view "$tag" > /dev/null 2>&1; then
+            echo "$tag is already released; nothing to do."
+            exit 0
+          fi
+          gh release create "$tag" downloads/* --target "$GITHUB_SHA" --title "QuarterHour $VERSION" --generate-notes

@@ -23,9 +23,11 @@ no .NET install. Keep the folder together: the executable reads `appsettings.jso
 
 It opens `http://localhost:7711` in your browser and runs until you close its window (or press Ctrl+C).
 
-To release, push a tag: `git tag v0.1.0 && git push origin v0.1.0`. `.github/workflows/release.yml` builds both
-downloads, starts each once as a smoke test and publishes a GitHub release with checksums. A tag with a hyphen
-(`v0.2.0-rc.1`) makes a pre-release.
+Every push to `main` is released. [Nerdbank.GitVersioning](https://github.com/dotnet/Nerdbank.GitVersioning)
+numbers it from `version.json` and the commits since that changed (`0.1.41`, `0.1.42`, …); `dotnet nbgv get-version`
+shows the number locally. `.github/workflows/release.yml` runs the unit and integration tests, builds both downloads,
+starts each once as a smoke test and publishes a GitHub release with checksums. Pushes that only touch Markdown or
+`docs/` aren't released. To start a new minor or major version, change `version` in `version.json`.
 
 ## Run it from source
 
