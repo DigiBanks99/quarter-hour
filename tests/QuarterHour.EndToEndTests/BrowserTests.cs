@@ -190,8 +190,8 @@ public sealed class BrowserTests(QuarterHourApp app)
         await Assertions.Expect(entryRow).ToHaveCountAsync(1);
         await Assertions.Expect(entryRow).ToContainTextAsync("Entry of 3 activities");
 
-        await page.GetByRole(AriaRole.Tab, new PageGetByRoleOptions { NameRegex = new System.Text.RegularExpressions.Regex("Timesheet lines") }).ClickAsync();
-        await page.GetByRole(AriaRole.Button, new PageGetByRoleOptions { Name = "Edit the entry's description" }).ClickAsync();
+        await ShowLinesAsync(page);
+        await page.Locator(".qh-lines").GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Edit the entry's description" }).ClickAsync();
         ILocator dialog = page.GetByRole(AriaRole.Dialog);
         await dialog.GetByLabel("Keep Fix filters", new LocatorGetByLabelOptions { Exact = false }).UncheckAsync();
         await dialog.GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Override description" }).ClickAsync();
@@ -718,6 +718,8 @@ public sealed class BrowserTests(QuarterHourApp app)
     {
         await dialog.GetByLabel("Counted as").ClickAsync();
         await page.GetByRole(AriaRole.Option, new PageGetByRoleOptions { Name = option, Exact = true }).ClickAsync();
+        // The select shows the pick once the circuit has taken it; saving before then would save the old choice.
+        await Assertions.Expect(dialog.GetByLabel("Counted as")).ToHaveValueAsync(option);
         await dialog.GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Save" }).ClickAsync();
         await Assertions.Expect(dialog).ToHaveCountAsync(0);
     }
@@ -734,11 +736,22 @@ public sealed class BrowserTests(QuarterHourApp app)
         return page;
     }
 
-    private static Task ShowLinesAsync(IPage page) =>
-        page.GetByRole(AriaRole.Tab, new PageGetByRoleOptions { NameRegex = new System.Text.RegularExpressions.Regex("Timesheet lines") }).ClickAsync();
+    /// <summary>
+    /// Switches to the Timesheet lines tab and waits for the circuit to show it: until then the Activities tab, with
+    /// buttons of the same names, is still on the page, and a click on one of them can land as it goes.
+    /// </summary>
+    private static async Task ShowLinesAsync(IPage page)
+    {
+        await page.GetByRole(AriaRole.Tab, new PageGetByRoleOptions { NameRegex = new System.Text.RegularExpressions.Regex("Timesheet lines") }).ClickAsync();
+        await Assertions.Expect(page.Locator(".qh-lines")).ToBeVisibleAsync();
+    }
 
-    private static Task ShowActivitiesAsync(IPage page) =>
-        page.GetByRole(AriaRole.Tab, new PageGetByRoleOptions { NameRegex = new System.Text.RegularExpressions.Regex("Activities") }).ClickAsync();
+    /// <summary>Switches back to the Activities tab and waits for the circuit to show it.</summary>
+    private static async Task ShowActivitiesAsync(IPage page)
+    {
+        await page.GetByRole(AriaRole.Tab, new PageGetByRoleOptions { NameRegex = new System.Text.RegularExpressions.Regex("Activities") }).ClickAsync();
+        await Assertions.Expect(page.Locator(".qh-activities")).ToBeVisibleAsync();
+    }
 
 
     /// <summary>The day the seeded session and its commit are on: the tests that change them run one at a time.</summary>
