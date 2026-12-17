@@ -254,7 +254,12 @@ public sealed class QuarterHourApp : IAsyncInitializer, IAsyncDisposable
         // Only the morning block of the split session is in the entry; the day's page merges the rest in.
         journal.Overrides["agent:claude-code:e2e-split:20261014T090000"] = new ActivityOverride { Entry = "e2e-split-entry" };
         SeedAwayChoice(journal);
-        journal.Overrides["agent:claude-code:e2e-ticks:20261027T090000"] = new ActivityOverride { CategoryId = DefaultWorkspace.ClientDevelopment };
+        // The tick session's messages are 20 minutes apart, more than the idle gap, so each is a block of its own: give
+        // them all the category, as its dialog would, so the session is one line whatever test looks at it first.
+        foreach (string block in new[] { "090000", "092000", "094000", "100000" })
+        {
+            journal.Overrides[$"agent:claude-code:e2e-ticks:20261027T{block}"] = new ActivityOverride { CategoryId = DefaultWorkspace.ClientDevelopment };
+        }
         store.SaveJournal(journal);
     }
 
