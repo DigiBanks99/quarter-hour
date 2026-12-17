@@ -141,12 +141,18 @@ public sealed class DayBarTests(QuarterHourApp app)
         ILocator segment = Segments(page, "manual");
         string link = await segment.GetAttributeAsync("data-link") ?? "";
         ILocator row = page.Locator($".qh-activities tbody tr[data-link='{link}']");
+        // The manual entry is the day's last row, but how far down it sits depends on the fonts the browser has: cut the
+        // window off just above it, so it starts out of view wherever the tests run. Only the height changes, so the
+        // layout and the stuck bar stay as they are.
+        double rowTopBefore = await row.EvaluateAsync<double>("row => row.getBoundingClientRect().top");
+        await page.SetViewportSizeAsync(1280, Math.Min(420, (int)Math.Floor(rowTopBefore) - 1));
         bool visibleBefore = await IsInViewportAsync(row);
         double barTopBefore = await bar.EvaluateAsync<double>("bar => bar.getBoundingClientRect().top");
 
         await segment.HoverAsync();
         await Assertions.Expect(row).ToHaveClassAsync(new System.Text.RegularExpressions.Regex(@"\bqh-linked\b"));
         await Assertions.Expect(row).ToBeInViewportAsync();
+        bool visibleAfter = await IsInViewportAsync(row);
         double barTopAfter = await bar.EvaluateAsync<double>("bar => bar.getBoundingClientRect().top");
         double barBottom = await bar.EvaluateAsync<double>("bar => bar.getBoundingClientRect().bottom");
         double rowTop = await row.EvaluateAsync<double>("row => row.getBoundingClientRect().top");
@@ -155,11 +161,14 @@ public sealed class DayBarTests(QuarterHourApp app)
         await page.Context.CloseAsync();
 
         ItShouldHaveStartedOutOfView();
+        ItShouldBringTheWholeRowIntoView();
         ItShouldKeepTheBarWhereItWas();
         ItShouldNotHideTheRowBehindTheBar();
         ItShouldKeepTheSegmentUnderThePointer();
 
         void ItShouldHaveStartedOutOfView() => visibleBefore.ShouldBeFalse();
+
+        void ItShouldBringTheWholeRowIntoView() => visibleAfter.ShouldBeTrue();
 
         void ItShouldKeepTheBarWhereItWas() => barTopAfter.ShouldBe(barTopBefore, 1);
 
