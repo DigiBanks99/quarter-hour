@@ -15,7 +15,7 @@
                 <CategorySelect @bind-Value="Entry.CategoryId" Label="Category" />
                 <LocationSelect @bind-Value="Entry.Location" Label="Location" NullText="Day's location" />
             </MudStack>
-            <MudTextField T="string" @bind-Value="Entry.Description" Label="Description" Variant="Variant.Outlined" Margin="Margin.Dense" Lines="2" AutoGrow="true" Immediate="true" />
+            <MudTextField T="string" @bind-Value="Entry.Description" Label="Description" Variant="Variant.Outlined" Margin="Margin.Dense" Lines="2" MaxLines="8" Sizing="InputSizing.Auto" Immediate="true" />
         </MudStack>
     </DialogContent>
     <DialogActions>
