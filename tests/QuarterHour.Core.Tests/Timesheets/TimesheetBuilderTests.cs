@@ -72,6 +72,52 @@ public sealed class TimesheetBuilderTests
     }
 
     [Test]
+    public void ASessionsCommitsAreUnticked()
+    {
+        _config.Rules.Add(TestData.Direct("agent:portal", DefaultWorkspace.ClientDevelopment));
+        Activity session = TestData.AgentBlock("s1", "portal", At(Monday, 8), 60, title: "Fix login") with
+        {
+            Commits = [Commit("a1", "fix(auth): handle expired tokens"), Commit("a2", "chore: bump the version"), Commit("a3", "test: cover token expiry")],
+        };
+        _journal.Overrides[session.Id] = new ActivityOverride { Unticked = ["Bump the version"] };
+
+        PeriodTimesheet sheet = Build(session);
+
+        ItShouldLeaveTheUntickedCommitOut();
+        ItShouldSayTheSameOnTheActivity();
+        ItShouldStillCountTheSessionsTime();
+
+        void ItShouldLeaveTheUntickedCommitOut() => sheet.Lines.Single().Description.ShouldBe("portal: Handle expired tokens; Cover token expiry");
+
+        void ItShouldSayTheSameOnTheActivity() => sheet.Activities.Single().Description.ShouldBe("Handle expired tokens; Cover token expiry");
+
+        void ItShouldStillCountTheSessionsTime() => sheet.Lines.Single().Minutes.ShouldBe(60);
+    }
+
+    [Test]
+    public void TheOnlyCommitOfASessionsBlockIsUnticked()
+    {
+        _config.Rules.Add(TestData.Direct("agent:portal", DefaultWorkspace.ClientDevelopment));
+        Activity morning = TestData.AgentBlock("s1", "portal", At(Monday, 8), 60, title: "Fix login") with { Commits = [Commit("a1", "fix(auth): handle expired tokens")] };
+        Activity later = TestData.AgentBlock("s1", "portal", At(Monday, 10), 30, title: "Fix login") with { Commits = [Commit("a2", "chore: bump the version")] };
+        List<string> unticked = ["bump the version"];
+        _journal.Overrides[morning.Id] = new ActivityOverride { Unticked = unticked };
+        _journal.Overrides[later.Id] = new ActivityOverride { Unticked = unticked };
+
+        PeriodTimesheet sheet = Build(morning, later);
+
+        ItShouldSayOnlyTheTickedCommit();
+        ItShouldStillCountTheBlocksTime();
+        ItShouldNameTheBlockByItsSessionOnItsOwn();
+
+        void ItShouldSayOnlyTheTickedCommit() => sheet.Lines.Single().Description.ShouldBe("portal: Handle expired tokens");
+
+        void ItShouldStillCountTheBlocksTime() => sheet.Lines.Single().Minutes.ShouldBe(90);
+
+        void ItShouldNameTheBlockByItsSessionOnItsOwn() => sheet.Activities.Single(item => item.Activity.Id == later.Id).Description.ShouldBe("Fix login");
+    }
+
+    [Test]
     public void AgentWorkOnAProjectRaisedAPullRequest()
     {
         _config.Rules.Add(TestData.Direct("agent:portal", DefaultWorkspace.ClientDevelopment));

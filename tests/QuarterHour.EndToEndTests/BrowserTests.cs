@@ -335,6 +335,75 @@ public sealed class BrowserTests(QuarterHourApp app)
         void ItShouldBreakTheLineOnEnter() => typed.ShouldBe("Wire up the export\nAdd the totals");
     }
 
+    /// <summary>The tick day's session and line are changed by the tests on it, so they run one at a time.</summary>
+    private const string TickDay = "seeded tick day";
+
+    [Test]
+    [NotInParallel(TickDay)]
+    public async Task ACommitOfASessionIsUntickedInItsDialog()
+    {
+        IPage page = await OpenDayAsync($"{QuarterHourApp.SeededTickDay:yyyy-MM-dd}", 10);
+        (List<string> errors, Action<IPage> watch) = ConsoleErrors();
+        watch(page);
+        ILocator row = RowWith(page, "e2e-ticks");
+        await row.GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Edit this activity" }).ClickAsync();
+        ILocator dialog = page.Locator(".mud-dialog");
+        ILocator messages = dialog.Locator("[data-session-message]");
+        await Assertions.Expect(messages).ToHaveCountAsync(3);
+        string[] listed = [.. (await messages.AllInnerTextsAsync()).Select(text => text.Trim())];
+
+        ILocator bump = messages.Filter(new LocatorFilterOptions { HasText = "Bump the version" });
+        await bump.ClickAsync();
+        await Assertions.Expect(bump).ToHaveClassAsync(new System.Text.RegularExpressions.Regex("qh-unticked"));
+        string preview = await dialog.Locator("[data-session-preview]").InnerTextAsync();
+        await dialog.GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Override description" }).ClickAsync();
+        ILocator description = dialog.GetByLabel("Description");
+        await Assertions.Expect(description).ToBeVisibleAsync();
+        string tag = await description.EvaluateAsync<string>("box => box.tagName");
+        string seeded = await description.InputValueAsync();
+        await dialog.GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Use the ticked messages" }).ClickAsync();
+        await dialog.GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Save" }).ClickAsync();
+        await Assertions.Expect(dialog).ToHaveCountAsync(0);
+        await ShowLinesAsync(page);
+        ILocator line = page.Locator(".qh-line-description textarea").First;
+        await Assertions.Expect(line).ToHaveValueAsync("e2e-ticks: Add the totals; Fix the rounding");
+        string lineText = await line.InputValueAsync();
+
+        // Put the day back as the other test on it expects to find it.
+        await ShowActivitiesAsync(page);
+        await row.GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Edit this activity" }).ClickAsync();
+        await messages.Filter(new LocatorFilterOptions { HasText = "Bump the version" }).ClickAsync();
+        await dialog.GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Save" }).ClickAsync();
+        await Assertions.Expect(dialog).ToHaveCountAsync(0);
+        bool crashed = await page.Locator("#blazor-error-ui").IsVisibleAsync();
+
+        await page.Context.CloseAsync();
+
+        ItShouldListEachCommit();
+        ItShouldPreviewTheTickedCommits();
+        ItShouldStartTheOverrideFromTheTickedCommitsInAMultiLineBox();
+        ItShouldLeaveTheUntickedCommitOffTheLine();
+        ItShouldNotCrashOrLogErrors();
+
+        void ItShouldListEachCommit() => listed.ShouldAllBe(text => QuarterHourApp.TickCommits.Any(commit => text.Contains(commit)));
+
+        void ItShouldPreviewTheTickedCommits() => preview.Trim().ShouldBe("Add the totals; Fix the rounding");
+
+        void ItShouldStartTheOverrideFromTheTickedCommitsInAMultiLineBox()
+        {
+            tag.ShouldBe("TEXTAREA");
+            seeded.ShouldBe("Add the totals; Fix the rounding");
+        }
+
+        void ItShouldLeaveTheUntickedCommitOffTheLine() => lineText.ShouldBe("e2e-ticks: Add the totals; Fix the rounding");
+
+        void ItShouldNotCrashOrLogErrors()
+        {
+            crashed.ShouldBeFalse();
+            errors.ShouldBeEmpty();
+        }
+    }
+
     [Test]
     public async Task AnUngroupedActivityShowsNoWarning()
     {

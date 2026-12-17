@@ -339,7 +339,7 @@ public sealed class TimesheetBuilder
 
         return piece.Activity.Source switch
         {
-            ActivitySource.Agent => AgentWork.Describe(piece.Activity),
+            ActivitySource.Agent => AgentWork.Describe(piece.Activity, piece.Override?.Unticked),
             ActivitySource.Manual => AgentWork.Extend(piece.Activity.Title, piece.Activity),
             _ => piece.Activity.Title,
         };
@@ -446,7 +446,7 @@ public sealed class TimesheetBuilder
     private static List<LineDraft> Drafts(string id, List<Piece> group)
     {
         List<List<DescriptionPart>> lines = [[]];
-        foreach (DescriptionPart part in Parts(group))
+        foreach (DescriptionPart part in Parts(group, ownTicks: true))
         {
             if (lines[^1].Count > 0 && Describe([.. lines[^1], part]).Length > TimesheetLine.MaxDescriptionLength)
             {
@@ -473,9 +473,10 @@ public sealed class TimesheetBuilder
     /// What there is to say about a group, in the order it is written: agent work with a description of its own (an
     /// override or a mapping's template), then each project's pull request titles and commit subjects or, without
     /// either, its session's title, then anything that isn't agent work. Something said twice is said once, and an
-    /// activity's time is spread evenly over what it says.
+    /// activity's time is spread evenly over what it says. With <paramref name="ownTicks"/>, agent work leaves out the
+    /// messages unticked on it (<see cref="ActivityOverride.Unticked"/>); an entry ticks its messages itself instead.
     /// </summary>
-    private static List<DescriptionPart> Parts(IReadOnlyList<IDescribable> group, IReadOnlyList<(string Project, string Text)>? attached = null)
+    private static List<DescriptionPart> Parts(IReadOnlyList<IDescribable> group, IReadOnlyList<(string Project, string Text)>? attached = null, bool ownTicks = false)
     {
         List<DescriptionPart> parts = [];
         List<IDescribable> agentPieces = group.Where(piece => piece.Activity.Source == ActivitySource.Agent).ToList();
@@ -488,7 +489,7 @@ public sealed class TimesheetBuilder
         {
             foreach (IDescribable piece in project)
             {
-                List<string> titles = AgentWork.Parts(piece.Activity)
+                List<string> titles = AgentWork.Parts(piece.Activity, ownTicks ? piece.Override?.Unticked : null)
                     .Where(title => !string.Equals(title, project.Key, StringComparison.OrdinalIgnoreCase))
                     .Distinct(StringComparer.OrdinalIgnoreCase)
                     .ToList();
