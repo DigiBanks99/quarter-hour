@@ -121,7 +121,6 @@ public sealed class QuarterHourApp : IAsyncInitializer, IAsyncDisposable
         // app ignores whitespace-only Graph settings, so a space means "not configured".
         builder.Configuration["Parameters:entra-tenant-id"] = " ";
         builder.Configuration["Parameters:entra-client-id"] = " ";
-        builder.Configuration["Parameters:entra-client-secret"] = " ";
 
         IResourceWithEnvironment app = builder.Resources.OfType<IResourceWithEnvironment>().Single(resource => resource.Name == "app");
         builder.CreateResourceBuilder(app).WithEnvironment("QuarterHour__DataDirectory", _dataDirectory);
