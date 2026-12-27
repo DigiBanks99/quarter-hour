@@ -1,6 +1,7 @@
 <Project>
   <PropertyGroup>
     <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
+    <CentralPackageTransitivePinningEnabled>true</CentralPackageTransitivePinningEnabled>
   </PropertyGroup>
   <ItemGroup>
     <!-- UI -->
@@ -29,6 +30,8 @@
     <PackageVersion Include="Shouldly" Version="4.3.0" />
     <PackageVersion Include="TUnit.Core" Version="1.83.0" />
     <PackageVersion Include="TUnit.Engine" Version="1.83.0" />
+    <!-- Transitive pin (via Aspire.Hosting): versions before 18.1.2 are vulnerable, GHSA-r5w3-c3gf-w53h -->
+    <PackageVersion Include="YamlDotNet" Version="18.1.2" />
   </ItemGroup>
   <ItemGroup>
     <!-- Every project's version comes from version.json and the commits since it changed. -->
